@@ -1,0 +1,124 @@
+# 快速上手
+
+本页帮助你用最少步骤跑通「读代码、接主工程、编译、访问后台」的流程。
+
+## 1. 准备环境
+
+| 项目 | 要求 |
+|---|---|
+| 操作系统 | Windows / Linux / macOS |
+| ESP-IDF | v6.0.1 或更高 |
+| Python | ESP-IDF 环境要求版本 |
+| 小智框架 | `78/xiaozhi-esp32` 主工程 |
+| 目标芯片 | ESP32-S3 |
+| 硬件 | 已完成焊接与基本供电的 550W 复刻板 |
+
+> 上游 API 更新较快。如果编译时出现头文件或函数签名不匹配，优先对照你本地的小智主工程版本。
+
+## 2. 获取代码
+
+```bash
+git clone https://github.com/78/xiaozhi-esp32.git
+git clone https://github.com/hongligongsi/MOSS-550W.git
+```
+
+建议把两个仓库放在同级目录，方便拷贝板型。
+
+## 3. 拷贝板型
+
+```bash
+cp -r MOSS-550W/firmware_skeleton/main/boards/esp-550w \
+      xiaozhi-esp32/main/boards/
+```
+
+拷贝后应存在：
+
+```text
+xiaozhi-esp32/main/boards/esp-550w/
+├── config.h
+├── config.json
+├── esp_550w_board.cc
+├── stepper_motor.cc
+├── ws2812_led.cc
+├── admin_server.cc
+└── mcp_tools/
+```
+
+## 4. 修改主工程
+
+至少需要修改三处：
+
+1. `main/Kconfig.projbuild`：增加 `BOARD_TYPE_ESP_550W`；
+2. `main/CMakeLists.txt`：增加 `esp-550w` 分支；
+3. 显式加入 `mcp_tools/*.cc`，因为上游默认只收集板型目录单层 `.cc`。
+
+完整片段见 [构建与烧录](Build-and-Flash)。
+
+## 5. 编译
+
+```bash
+cd xiaozhi-esp32
+python scripts/build.py esp-550w
+```
+
+如果使用手动方式：
+
+```bash
+idf.py set-target esp32s3
+idf.py menuconfig
+idf.py build
+```
+
+在菜单中确认：
+
+```text
+Xiaozhi Assistant -> Board Type -> Esp 550W (MOSS 流浪地球)
+```
+
+## 6. 烧录
+
+```bash
+idf.py -p COM5 flash monitor
+```
+
+将 `COM5` 替换为实际串口。首次烧录建议使用完整固件包，确保 bootloader 与分区表正确。
+
+## 7. 配网与访问后台
+
+设备启动后按小智流程完成 WiFi 配网。连接同一网络后访问：
+
+```text
+http://moss-admin.local
+```
+
+如果系统不支持 mDNS：
+
+```text
+http://<设备IP>:8080
+```
+
+后台默认没有鉴权，仅建议在可信局域网中使用。
+
+## 8. 第一次功能检查
+
+建议按以下顺序测试：
+
+1. OLED 是否正常点亮；
+2. Web 后台是否能访问；
+3. 电量读数是否合理；
+4. 单颗 WS2812 是否能切换颜色；
+5. 电机小角度、低转速转动；
+6. 摄像头是否能初始化；
+7. 天眼开关是否联动红灯；
+8. MCP 工具是否出现在智能体工具列表中。
+
+## 常见失败点
+
+- `idf.py` 找不到：没有加载 ESP-IDF 环境；
+- 板型菜单中没有 550W：Kconfig 分支未添加；
+- MCP 工具缺失：`mcp_tools/*.cc` 未加入 CMake；
+- 后台打不开：设备未联网、IP 获取失败或 `:8080` 被拦截；
+- 电机不转：检查 74HC595 接线、外部供电和相序；
+- 电量为零：检查分压、ADC1 通道与校准系数。
+
+更多问题见 [FAQ](FAQ)。

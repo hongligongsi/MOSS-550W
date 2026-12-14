@@ -1,0 +1,245 @@
+# MOSS 550W · 小智 AI 复刻固件骨架
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-ESP32--S3-000000.svg)](https://www.espressif.com/en/products/socs/esp32-s3)
+[![Framework](https://img.shields.io/badge/Framework-xiaozhi--esp32-2ea44f.svg)](https://github.com/78/xiaozhi-esp32)
+[![Docs](https://img.shields.io/badge/Wiki-Home-orange.svg)](wiki/Home.md)
+
+> 面向「流浪地球 550W（MOSS）」硬件的 `esp-550w` 板型学习骨架：步进电机云台、双灯链 WS2812、OV2640 摄像头、电量检测、21 个 MCP 工具注册框架，以及设备端 Web 管理后台。
+>
+> **本项目不是 MOSS 官方固件源码，也不是官方项目。** 云端 MOSS 人格、激活服务与官方量产固件不在本仓库范围内。
+
+---
+
+## 项目状态
+
+| 模块 | 状态 | 说明 |
+|---|---|---|
+| `esp-550w` 板型骨架 | 已完成 | 基于小智上游 `Board` / `WifiBoard` 接口 |
+| 74HC595 双轴步进电机 | 已实现 | 八拍相序、异步步进、NVS 角度记忆 |
+| 双灯链 WS2812 状态机 | 已实现 | 7 种灯效、三层优先级、天眼红灯联动 |
+| OV2640 摄像头 | 基础实现 | 初始化、抓帧、镜像与翻转；视觉解释仍为占位 |
+| 设备端 Web 后台 | 已实现 | `:8080` REST API、状态面板、灯效、云台、天眼开关 |
+| MCP 工具 | 注册框架完成 | 17 个专有工具 + 4 个框架内置工具 |
+| 天眼 MJPEG 推流 | 待补全 | 当前提供状态管理与红灯联动 |
+| 本地 OTA 网页托管 | 待补全 | 工具与二次确认框架已提供 |
+| 激活服务端交互 | 仅客户端骨架 | 不包含 challenge 伪造、密钥提取或授权绕过 |
+| ESP-IDF 完整构建与真机验证 | 待验证 | 需在目标小智主工程和实际硬件上完成 |
+
+> 代码按上游当前接口编写，但上游更新频繁。完整编译步骤见 [构建与烧录](wiki/Build-and-Flash.md)。
+
+---
+
+## 功能概览
+
+### 1. 双轴步进电机云台
+
+通过两片 74HC595D 扩展输出，驱动两组 ULN2003 + 24BYJ48 步进电机：
+
+- 3 根 GPIO 控制 8 路四相输出；
+- 支持水平轴、垂直轴和双轴运动；
+- 支持角度、方向、转速和急停；
+- 使用 `esp_timer` 异步步进，避免阻塞 MCP 协议线程；
+- 角度记忆保存在 NVS。
+
+关键接线由原理图与固件反编译互相印证：`DS=GPIO5`、`SHCP=GPIO3`、`STCP=GPIO4`。
+
+### 2. 双灯链 WS2812 灯效状态机
+
+- 主灯链：`GPIO48`，4 颗；
+- 子灯链：`GPIO7`，2 颗；
+- 7 种效果：关闭、常亮、闪烁、呼吸、彩虹、跑马、来回扫描；
+- 50Hz 帧循环，统一计算颜色与亮度；
+- 三层优先级：天眼红灯覆盖层、一次性瞬态层、设备状态层；
+- 天眼启动时常亮、停止时渐灭，并恢复设备状态灯效。
+
+### 3. 设备端 Web 管理后台
+
+固件内置独立 HTTP 服务，避免与上游配网页面及原厂 `:80` OTA 页面冲突：
+
+```text
+http://moss-admin.local
+http://<设备IP>:8080
+```
+
+支持设备状态、电量、灯效、云台姿态、天眼开关与重启。接口清单见 [Web 管理后台](wiki/Web-Admin.md)。
+
+### 4. MCP 工具框架
+
+按小智 `self.<模块>.<功能>` 命名规范注册工具：
+
+| 分类 | 数量 | 示例 |
+|---|---:|---|
+| 姿态控制 | 7 | 旋转、停止、回零、查询角度 |
+| 天眼 | 4 | 启动、停止、拍照、状态 |
+| 本地 OTA | 2 | 确认升级、取消升级 |
+| 激活管理 | 2 | 查询状态、提交激活码 |
+| 其他 | 2 | 播报时间、口令校验 |
+| 框架内置 | 4 | 音量、屏幕亮度、主题、拍照 |
+| **合计** | **21** | 与原厂工具规模一致 |
+
+工具描述与参数面向大模型设计；部分业务回调仍标注为「骨架占位」。
+
+---
+
+## 快速开始
+
+### 方式一：直接阅读文档
+
+1. [Wiki 首页](wiki/Home.md)
+2. [快速上手](wiki/Quick-Start.md)
+3. [构建与烧录](wiki/Build-and-Flash.md)
+4. [硬件与 GPIO](wiki/Hardware-and-GPIO.md)
+
+### 方式二：接入小智主工程
+
+```bash
+# 1. 克隆小智框架
+git clone https://github.com/78/xiaozhi-esp32.git
+cd xiaozhi-esp32
+
+# 2. 拷贝本仓库的板型目录到主工程
+cp -r /path/to/MOSS-550W/firmware_skeleton/main/boards/esp-550w main/boards/
+
+# 3. 按文档修改 Kconfig、CMakeLists 和组件依赖
+#    详见 firmware_skeleton/INTEGRATION.md
+
+# 4. 编译
+python scripts/build.py esp-550w
+```
+
+前置条件：
+
+- ESP-IDF `v6.0.1+`；
+- ESP32-S3，建议 `N16R8`（16MB Flash + 8MB PSRAM）；
+- 小智 `xiaozhi-esp32` 主工程；
+- 如缺少组件，需补充 `esp32-camera`、`led_strip`。
+
+> 本仓库提供的是板型目录，不是独立 ESP-IDF 工程。不要直接在本仓库根目录执行 `idf.py build`。
+
+---
+
+## 系统架构
+
+```text
+                       小智 AI 云端
+             人格 / 对话 / ASR / TTS / 激活
+                            |
+                   WebSocket + JSON-RPC
+                            |
++---------------------------+----------------------------+
+|                                                    |
+|                   ESP32-S3 本地终端                 |
+|             xiaozhi-esp32 + esp-550w 板型            |
+|                                                    |
+|  音频输入输出   OLED   电机云台   WS2812   OV2640    |
+|       |          |        |         |         |    |
+|       +----------+--------+---------+---------+    |
+|                            |                        |
+|                    MCP 工具注册层（21）              |
+|                            |                        |
+|                 Web 管理后台 :8080                  |
++----------------------------------------------------+
+```
+
+- **大脑在云端**：MOSS 人格提示词和对话逻辑由小智智能体提供。
+- **终端在本地**：本仓库负责板级外设、设备状态和工具暴露。
+- **后台在设备**：无需额外 App，可通过浏览器调试硬件。
+
+---
+
+## 目录导航
+
+```text
+.
+├── README.md                         # GitHub 项目首页
+├── LICENSE                           # 原创代码 MIT 协议
+├── NOTICE                            # 第三方声明
+├── THIRD_PARTY_NOTICES.md            # 许可边界
+├── LICENSES/                         # 上游协议副本
+├── wiki/                             # 项目 Wiki
+│   ├── Home.md
+│   ├── _Sidebar.md
+│   ├── Quick-Start.md
+│   ├── Build-and-Flash.md
+│   ├── Hardware-and-GPIO.md
+│   ├── Firmware-Architecture.md
+│   ├── Web-Admin.md
+│   ├── MCP-Tools.md
+│   ├── FAQ.md
+│   └── Roadmap.md
+├── firmware_skeleton/
+│   ├── README.md                     # 骨架模块详细说明
+│   ├── INTEGRATION.md                # 主工程接入步骤
+│   └── main/boards/esp-550w/         # 可拷贝的板型目录
+├── 550W复刻完全攻略.md
+├── 550W电路原理图分析.md
+├── 550W固件V2.1逆向分析.md
+├── 550W固件V2.1完整反编译报告.md
+├── 550W官方资料包深度解析.md
+├── 项目文件目录说明.md
+└── index.html                        # 交互式复刻看板
+```
+
+---
+
+## 关键设计
+
+### 为什么电量检测使用 ADC1
+
+`VBAT` 经 100k/100k 分压后接 `GPIO8 = ADC1-CH7`。ESP32-S3 的 ADC2 与 WiFi 存在使用冲突，因此不将电池采样放到 ADC2。
+
+### 为什么电机只需要 3 根 GPIO
+
+74HC595D 将串行数据转换为 8 路并行输出，再分别驱动两组四相步进电机。这样可以用 3 根信号线控制双轴云台。
+
+### 为什么管理后台使用 8080 端口
+
+上游配网服务和原厂本地 OTA 已使用 `:80`。本项目的管理后台使用独立 `:8080`，通过 `moss-admin.local` 访问，避免路由冲突。
+
+### 为什么没有 MOSS 人格源码
+
+MOSS 的人格、提示词和对话策略配置在小智云端智能体中，不在 ESP32 固件内。复刻本地终端无法恢复云端账号数据，也不需要把云端人格写入固件。
+
+---
+
+## 文档入口
+
+| 想了解什么 | 推荐阅读 |
+|---|---|
+| 第一次搭建 | [快速上手](wiki/Quick-Start.md) |
+| 编译、烧录、排错 | [构建与烧录](wiki/Build-and-Flash.md) |
+| 引脚与外设 | [硬件与 GPIO](wiki/Hardware-and-GPIO.md) |
+| 固件模块如何协作 | [固件架构](wiki/Firmware-Architecture.md) |
+| Web 后台与 API | [Web 管理后台](wiki/Web-Admin.md) |
+| 21 个 MCP 工具 | [MCP 工具](wiki/MCP-Tools.md) |
+| 常见问题 | [FAQ](wiki/FAQ.md) |
+| 后续开发计划 | [路线图](wiki/Roadmap.md) |
+| 主工程接入细节 | [INTEGRATION.md](firmware_skeleton/INTEGRATION.md) |
+
+---
+
+## 开源与合规
+
+本仓库采用 **原创代码 MIT + 第三方资产隔离** 的发布方式：
+
+- `firmware_skeleton/` 及原创说明文档采用 [MIT](LICENSE)；
+- 小智上游 `xiaozhi-esp32` 为 MIT，协议副本见 [LICENSES/MIT-xiaozhi-esp32.txt](LICENSES/MIT-xiaozhi-esp32.txt)；
+- MOSS 官方原理图、PCB/Gerber、官方固件、反编译伪代码和原始资料包**不在本仓库内**；
+- 上述第三方资产不受本项目 MIT 覆盖，具体见 [第三方资产说明](THIRD_PARTY_NOTICES.md)。
+
+「流浪地球」「MOSS」及相关名称、角色和形象的权利归各自权利人所有。本项目仅用于个人技术学习与复刻研究，不声称与官方 IP、原硬件作者、小智 AI 或乐鑫存在合作或背书关系。
+
+---
+
+## 贡献
+
+欢迎提交 Issue 和 Pull Request，尤其是：
+
+- ESP-IDF / 小智上游版本适配；
+- 编译错误与警告修复；
+- 真机 GPIO、电机方向、灯珠数量的核对；
+- Web 后台与 MCP 工具测试；
+- 文档与翻译。
+
+提交前请阅读 [贡献指南](CONTRIBUTING.md) 和 [第三方资产说明](THIRD_PARTY_NOTICES.md)。不要提交官方固件、原理图、Gerber、反编译伪代码或任何授权绕过内容。
