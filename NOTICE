@@ -1,0 +1,54 @@
+MOSS 550W Replication Project
+Copyright (c) 2026 MOSS 550W Replication Project contributors
+
+This project contains original work and references third-party projects.
+No single license in this repository grants rights over third-party materials.
+
+1. Original project work
+   The original source code in firmware_skeleton/ and original documentation
+   authored by the project contributors are licensed under the MIT License.
+   See LICENSE.
+
+2. Upstream xiaozhi-esp32
+   Project: https://github.com/78/xiaozhi-esp32
+   License: MIT
+   Copyright (c) 2025 Shenzhen Xinzhi Future Technology Co., Ltd.
+   Copyright (c) 2025 Project Contributors
+   The upstream MIT license text is preserved in
+   LICENSES/MIT-xiaozhi-esp32.txt.
+
+3. Original Wandering Earth 550W (MOSS) project
+   Project: https://oshwhub.com/zk272761180/wandering-earth-550w
+   V3.0:   https://oshwhub.com/zk272761180/v30-wandering-earth-moss550w-xia
+   Author: zk272761180 (as identified on the source project pages)
+   Declared license: CC BY-NC-ND 3.0
+   The V3.0 page contains conflicting license metadata; this project applies
+   the more restrictive CC BY-NC-ND 3.0 terms unless the original author grants
+   separate written permission.
+
+   The following third-party materials are NOT included in the public
+   repository and are NOT relicensed by this project:
+     - original schematics, PCB design files, Gerber files and BOMs;
+     - official firmware binaries and firmware update packages;
+     - reverse-engineered pseudo-code derived from the official firmware;
+     - original enclosure/3D models and assembly documentation;
+     - the original 244 MB project resource package.
+
+   These materials may only be used under their original terms. CC BY-NC-ND 3.0
+   permits non-commercial sharing of unmodified copies with attribution; it
+   does not permit commercial use or distribution of adapted material.
+
+4. Reverse engineering disclaimer
+   Any reverse-engineering notes or function addresses retained in original
+   documentation are provided solely for interoperability and personal study.
+   They do not grant any right to redistribute the underlying firmware,
+   pseudo-code, or other protected material.
+
+5. No affiliation or endorsement
+   This project is not affiliated with, endorsed by, or sponsored by the
+   original MOSS project author, the creators of "The Wandering Earth",
+   Shenzhen Xinzhi Future Technology Co., Ltd., or 78/xiaozhi-esp32.
+
+6. No warranty
+   This project is provided "as is", without warranty of any kind. See LICENSE
+   for the full disclaimer.

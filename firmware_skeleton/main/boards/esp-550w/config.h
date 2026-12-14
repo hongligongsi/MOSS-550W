@@ -1,0 +1,112 @@
+// ============================================================================
+// 文件：config.h
+// 模块：板级引脚与外设常量
+// 职责：集中定义 ESP32-S3-WROOM-1-N16R8 的全部 GPIO 映射、电平参数与板型标识，是所有驱动文件唯一的常量来源，避免引脚号散落各处。
+// 依据：《550W电路原理图分析.md》三板 GPIO 映射 + Ghidra 反编译 FUN_4201d838(5,3,4)（HC595 DS/SHCP/STCP）双重印证；VBAT 选 ADC1-CH7(GPIO8) 是为避开与 WiFi 共用的 ADC2。
+// 依赖：driver/gpio.h、esp_adc；被 board/stepper/power/camera/led 全部包含。
+// 注意：改引脚前务必同时核对原理图与 BOM；ADC2 在 WiFi 开启时读数无效，禁止把 VBAT 挪到 ADC2。
+// ============================================================================
+#ifndef ESP_550W_CONFIG_H
+#define ESP_550W_CONFIG_H
+
+// ============================================================================
+// 流浪地球 550W (MOSS) 板型引脚配置
+// ----------------------------------------------------------------------------
+// 证据来源（双重交叉验证）：
+//   1) 官方原理图 SCH_550W_2025-09-08.pdf（moss_assets/schematics/）
+//   2) V2.1 固件 Ghidra 反编译（550W固件V2.1完整反编译报告.md）
+//      - FUN_4201d838(5,3,4) 直接证实 HC595: DS=GPIO5, SHCP=GPIO3, STCP=GPIO4
+//      - FUN_4201dbe8 stopMotor 循环 4 次 gpio_set_level 印证四相电机
+//
+// 关于 V1.0 vs V3.0：
+//   原理图是 V1.0（立创开发板 LCKFB-ESP32S3R8N8，插件），
+//   V3.0 改为贴片模组 ESP32-S3-WROOM-1-N16R8（16MB Flash + 8MB PSRAM），
+//   GPIO 逻辑延续，但务必以 V3.0 的 InteractiveBOM 最终核对。
+// ============================================================================
+
+// ---------- 主控规格 ----------
+// ESP32-S3-WROOM-1-N16R8: 16MB Flash, 8MB PSRAM (config.json 中 target=esp32s3)
+
+// ---------- I2C 总线 ----------
+// 挂 SSD1306 OLED 与 OV2640 的 SCCB；R3/R5 1kΩ 上拉至 3V3
+#define ESP550W_I2C_SCL_PIN       GPIO_NUM_1
+#define ESP550W_I2C_SDA_PIN       GPIO_NUM_2
+#define ESP550W_I2C_FREQ_HZ       400000
+
+// ---------- OLED 显示屏 ----------
+// U1 = HS96L03W2C03, 0.96 寸 I2C OLED, 地址 0x3C, 128x64
+#define DISPLAY_SDA_PIN           ESP550W_I2C_SDA_PIN
+#define DISPLAY_SCL_PIN           ESP550W_I2C_SCL_PIN
+#define DISPLAY_WIDTH             128
+#define DISPLAY_HEIGHT            64
+#define DISPLAY_MIRROR_X          false
+#define DISPLAY_MIRROR_Y          false
+#define OLED_SSD1306_128X64       1   // 供 Kconfig/CMake 条件判断
+
+// ---------- 步进电机（74HC595D -> 双 ULN2003 -> 双 24BYJ48）----------
+// 3 根 GPIO 经串转并驱动 8 路输出；反编译 FUN_4201d838(5,3,4) 已证实
+#define HC595_DS_PIN              GPIO_NUM_5    // SER 串行数据
+#define HC595_SHCP_PIN            GPIO_NUM_3    // SCK 移位时钟
+#define HC595_STCP_PIN            GPIO_NUM_4    // RCK 锁存时钟
+// 注：HC595 的 OE 接 GND（常使能）、MR 接高（禁用清空），无需 MCU 控制
+
+// ---------- WS2812 灯链（两组独立）----------
+#define WS2812_MAIN_PIN           GPIO_NUM_48   // 4020 组（V3.0 为 2020 三灯组）
+#define WS2812_MAIN_COUNT         4
+#define WS2812_SUB_PIN            GPIO_NUM_7    // 1313 组
+#define WS2812_SUB_COUNT          2
+#define BUILTIN_LED_PIN           GPIO_NUM_48   // 框架 GetLed() 用
+
+// ---------- I2S 音频（全双工，无外置 codec）----------
+// 输出: SPK_LCK/BCK/DOUT -> NS4168 (V3.0) / MAX98357 (V1.0)
+// 输入: INMP441 数字麦克风 SCK/DIN/WS
+#define AUDIO_INPUT_SAMPLE_RATE   24000
+#define AUDIO_OUTPUT_SAMPLE_RATE  24000
+#define AUDIO_I2S_SPK_GPIO_BCLK   GPIO_NUM_10   // SPK_BCK
+#define AUDIO_I2S_SPK_GPIO_LRCK   GPIO_NUM_9    // SPK_LCK (WS)
+#define AUDIO_I2S_SPK_GPIO_DOUT   GPIO_NUM_11   // SPK_DOUT
+#define AUDIO_I2S_MIC_GPIO_SCK    GPIO_NUM_12   // MIC_SCK
+#define AUDIO_I2S_MIC_GPIO_WS     GPIO_NUM_14   // MIC_WS
+#define AUDIO_I2S_MIC_GPIO_DIN    GPIO_NUM_13   // MIC_DIN
+// 无 ES8311 等 codec，走框架的 NoAudioCodecSimplex（I2S 直连）
+#define AUDIO_I2S_METHOD_SIMPLEX  1
+
+// ---------- 电池电量检测（ADC1-CH7，刻意避开与 WiFi 冲突的 ADC2）----------
+// VBAT -> 100k/100k 分压 -> GPIO8；3.0-4.2V 降到 1.5-2.1V
+#define VBAT_ADC_PIN              GPIO_NUM_8
+#define VBAT_ADC_CHANNEL          ADC_CHANNEL_7  // ADC1_CH7
+#define VBAT_DIVIDER_RATIO        2.0f           // 100k/100k
+#define BATTERY_ADC_CALIBRATION   1.0f           // 按实测校准系数调整
+
+// ---------- OV2640 摄像头（DVP 8 位并口）----------
+#define CAM_PIN_D0                GPIO_NUM_42
+#define CAM_PIN_D1                GPIO_NUM_45
+#define CAM_PIN_D2                GPIO_NUM_46
+#define CAM_PIN_D3                GPIO_NUM_41
+#define CAM_PIN_D4                GPIO_NUM_18
+#define CAM_PIN_D5                GPIO_NUM_16
+#define CAM_PIN_D6                GPIO_NUM_17
+#define CAM_PIN_D7                GPIO_NUM_40
+#define CAM_PIN_XCLK              GPIO_NUM_21
+#define CAM_PIN_PCLK              GPIO_NUM_15
+#define CAM_PIN_VSYNC             GPIO_NUM_38
+#define CAM_PIN_HREF              GPIO_NUM_39
+#define CAM_PIN_PWDN              GPIO_NUM_47
+#define CAM_PIN_RESET             GPIO_NUM_NC   // 视实际焊接，部分版本接其它脚
+#define CAM_PIN_SCCB_SDA          ESP550W_I2C_SDA_PIN
+#define CAM_PIN_SCCB_SCL          ESP550W_I2C_SCL_PIN
+#define CAM_XCLK_FREQ_HZ          20000000
+#define CAM_JPEG_QUALITY          12            // 1-63, 越小质量越高
+
+// ---------- 按键 ----------
+// 注意：BOOT 按键在原理图未明确标注，GPIO0 是 ESP32-S3 常见 strapping 脚，
+// 复刻时请按实板核对。触摸/音量键为可选项，默认留空。
+#define BOOT_BUTTON_GPIO          GPIO_NUM_0
+// #define TOUCH_BUTTON_GPIO      GPIO_NUM_NC   // 如无触摸键，注释掉
+// #define VOLUME_UP_BUTTON_GPIO  GPIO_NUM_NC
+// #define VOLUME_DOWN_BUTTON_GPIO GPIO_NUM_NC
+
+// ---------- 板型标识（必须与 config.json 的 type 一致）----------
+#define ESP550W_BOARD_TYPE        "esp-550w"
+
+#endif // ESP_550W_CONFIG_H

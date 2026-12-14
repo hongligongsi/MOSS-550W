@@ -1,0 +1,49 @@
+MIT License
+
+Copyright (c) 2026 MOSS 550W Replication Project contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+
+SCOPE OF THIS LICENSE
+
+This license applies only to the original work authored by the MOSS 550W
+Replication Project contributors, primarily:
+
+  * firmware_skeleton/                    -- original esp-550w board skeleton
+  * original project documentation and analysis authored by the contributors
+
+This license does NOT apply to, and grants no rights in, any third-party
+material. In particular, it does not apply to:
+
+  * the original Wandering Earth 550W (MOSS) hardware design, schematics,
+    PCB/Gerber files, BOMs, enclosure models, official firmware binaries,
+    documentation package, or derivatives of those materials;
+  * reverse-engineered pseudo-code or other output derived from the official
+    MOSS firmware;
+  * the xiaozhi-esp32 upstream project, which remains under its own MIT
+    license (see LICENSES/MIT-xiaozhi-esp32.txt);
+  * any movie, character, name, logo, or other intellectual property associated
+    with "The Wandering Earth" or "MOSS".
+
+Third-party materials are governed exclusively by their own licenses and terms.
+See NOTICE and THIRD_PARTY_NOTICES.md for details. Restricted materials are
+excluded from the public repository but may remain in a contributor's local
+working directory for personal study.

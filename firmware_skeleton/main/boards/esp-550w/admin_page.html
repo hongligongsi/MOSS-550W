@@ -1,0 +1,247 @@
+<!--
+  MOSS 550W 设备端后台管理界面（源文件）
+  由 tools/gen_admin_page.py 转成 admin_page.h / admin_page.cc 编进固件。
+  可直接在浏览器打开预览；修改后必须重新运行生成脚本再编译，否则固件里的页面不会更新。
+  接口约定见 INTEGRATION.md：GET /api/status 与 POST /api/led|/api/led/red|
+  /api/motor|/api/motor/stop|/api/skyeye|/api/reboot 共 8 条 REST 路由。
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MOSS 550W · 后台管理</title>
+<style>
+  :root{
+    --bg:#f5f5f7; --card:#ffffff; --ink:#1d1d1f; --muted:#6e6e73;
+    --line:#e5e5ea; --blue:#0071e3; --green:#34c759; --red:#ff3b30;
+    --orange:#ff9500; --purple:#af52de; --radius:18px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC","Microsoft YaHei",sans-serif;
+    line-height:1.5;padding:24px 16px 60px}
+  .wrap{max-width:920px;margin:0 auto}
+  header{display:flex;align-items:center;gap:14px;margin-bottom:22px}
+  .logo{width:48px;height:48px;border-radius:14px;background:linear-gradient(135deg,#1d1d1f,#3a3a3c);
+    color:#fff;display:grid;place-items:center;font-weight:700;font-size:18px;letter-spacing:1px}
+  h1{font-size:24px;margin:0;font-weight:650;letter-spacing:-.4px}
+  .sub{color:var(--muted);font-size:13px;margin-top:2px}
+  .badge{margin-left:auto;font-size:12px;padding:6px 12px;border-radius:999px;
+    background:#e8f1ff;color:var(--blue);font-weight:600}
+  .badge.off{background:#f2f2f7;color:var(--muted)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+  .card{background:var(--card);border-radius:var(--radius);padding:20px;
+    box-shadow:0 1px 3px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.04)}
+  .card h2{font-size:15px;margin:0 0 14px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--green);display:inline-block}
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .stat{background:var(--bg);border-radius:12px;padding:12px 14px}
+  .stat .k{font-size:11px;color:var(--muted);letter-spacing:.3px}
+  .stat .v{font-size:18px;font-weight:650;margin-top:3px;word-break:break-all}
+  .stat .v.small{font-size:14px}
+  .battery{display:flex;align-items:center;gap:8px}
+  .bar{flex:1;height:7px;border-radius:4px;background:#e5e5ea;overflow:hidden}
+  .bar>i{display:block;height:100%;background:var(--green);border-radius:4px;transition:width .3s}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  button{border:0;border-radius:10px;padding:9px 14px;font-size:13px;font-weight:550;
+    background:var(--bg);color:var(--ink);cursor:pointer;transition:.15s;font-family:inherit}
+  button:hover{transform:translateY(-1px)}
+  button:active{transform:translateY(0)}
+  button.on{background:var(--blue);color:#fff}
+  button.danger{background:#ffe5e3;color:var(--red)}
+  button.primary{background:var(--blue);color:#fff}
+  button.wide{flex:1}
+  label{font-size:12px;color:var(--muted);display:block;margin:10px 0 5px}
+  input[type=range],input[type=number],input[type=text],select{
+    width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:10px;
+    background:#fff;font-size:13px;font-family:inherit;color:var(--ink)}
+  input[type=color]{width:100%;height:38px;border:1px solid var(--line);border-radius:10px;padding:2px;background:#fff}
+  .seg{display:flex;gap:6px}
+  .seg button{flex:1;padding:8px 4px;font-size:12px}
+  .tip{font-size:11px;color:var(--muted);margin-top:10px;line-height:1.55}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);
+    background:rgba(29,29,31,.92);color:#fff;padding:11px 20px;border-radius:999px;
+    font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:99;backdrop-filter:blur(10px)}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .foot{text-align:center;color:var(--muted);font-size:11px;margin-top:26px}
+  @media(max-width:520px){body{padding:16px 12px 50px}h1{font-size:20px}.logo{width:40px;height:40px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">MOSS</div>
+    <div>
+      <h1>550W 后台管理</h1>
+      <div class="sub" id="ipText">正在连接设备…</div>
+    </div>
+    <span class="badge" id="connBadge">在线</span>
+  </header>
+
+  <div class="grid">
+    <!-- 状态仪表盘 -->
+    <section class="card">
+      <h2><span class="dot" id="stateDot"></span> 设备状态</h2>
+      <div class="stats">
+        <div class="stat"><div class="k">当前状态</div><div class="v" id="devState">—</div></div>
+        <div class="stat"><div class="k">语音检测</div><div class="v" id="voice">—</div></div>
+        <div class="stat"><div class="k">IP 地址</div><div class="v small" id="ip">—</div></div>
+        <div class="stat"><div class="k">板型</div><div class="v small" id="board">—</div></div>
+      </div>
+      <label>电池电量 <span id="batPct">—</span></label>
+      <div class="battery"><div class="bar"><i id="batBar" style="width:0%"></i></div></div>
+      <div class="tip" id="batMv">—</div>
+    </section>
+
+    <!-- 灯效控制 -->
+    <section class="card">
+      <h2>💡 灯效控制</h2>
+      <div class="row" id="effectBtns">
+        <button data-e="off">关闭</button>
+        <button data-e="solid" class="on">常亮</button>
+        <button data-e="blink">闪烁</button>
+        <button data-e="breath">呼吸</button>
+        <button data-e="rainbow">彩虹</button>
+        <button data-e="chase">跑马</button>
+        <button data-e="knightrider">扫描</button>
+        <button data-e="pulse">脉冲</button>
+      </div>
+      <label>颜色</label>
+      <input type="color" id="ledColor" value="#00ffff">
+      <label>周期 / 脉冲时长 <span id="periodVal">1000 ms</span></label>
+      <input type="range" id="ledPeriod" min="100" max="3000" step="100" value="1000">
+      <label>天眼红灯等级 <span id="redVal">0</span></label>
+      <div class="seg" id="redBtns">
+        <button data-r="0" class="on">0 关闭</button>
+        <button data-r="1">1 呼吸</button>
+        <button data-r="2">2 常亮</button>
+      </div>
+      <div class="tip">红灯由天眼联动；启动推流自动=2，停止后=0（1 秒渐灭）。</div>
+    </section>
+
+    <!-- 电机控制 -->
+    <section class="card">
+      <h2>🎛️ 云台姿态</h2>
+      <label>选择电机轴</label>
+      <div class="seg" id="axisBtns">
+        <button data-a="h" class="on">水平</button>
+        <button data-a="v">垂直</button>
+        <button data-a="b">双轴</button>
+      </div>
+      <div class="stats" style="margin-top:12px">
+        <div class="stat"><div class="k">水平角度</div><div class="v" id="angH">—</div></div>
+        <div class="stat"><div class="k">垂直角度</div><div class="v" id="angV">—</div></div>
+      </div>
+      <label>旋转角度 <span id="angleVal">90°</span></label>
+      <input type="range" id="motorAngle" min="1" max="360" step="1" value="90">
+      <label>方向</label>
+      <div class="seg" id="dirBtns">
+        <button data-d="1" class="on">顺时针 +1</button>
+        <button data-d="-1">逆时针 -1</button>
+      </div>
+      <label>转速 <span id="speedVal">5 RPM</span></label>
+      <input type="range" id="motorSpeed" min="1" max="15" step="1" value="5">
+      <div class="row" style="margin-top:14px">
+        <button class="primary wide" id="rotateBtn">旋转</button>
+        <button class="danger wide" id="stopBtn">停止</button>
+      </div>
+    </section>
+
+    <!-- 天眼与系统 -->
+    <section class="card">
+      <h2>👁️ 天眼与系统</h2>
+      <div class="row">
+        <button class="wide" id="skyBtn">开启天眼</button>
+      </div>
+      <div class="tip" id="skyTip">推流地址：http://moss-cam.local</div>
+      <label>系统</label>
+      <div class="row">
+        <button class="danger wide" id="rebootBtn">重启设备</button>
+      </div>
+      <div class="tip">重启会中断当前对话与推流。OTA 升级请使用 http://moss-ota.local。</div>
+    </section>
+  </div>
+
+  <div class="foot">MOSS 550W · 复刻调试后台　|　仅供学习交流</div>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let effect='solid', axis='h', dir=1, red=0;
+
+function toast(msg){
+  const t=$('toast'); t.textContent=msg; t.classList.add('show');
+  clearTimeout(toast.timer); toast.timer=setTimeout(()=>t.classList.remove('show'),1800);
+}
+async function api(path, body){
+  try{
+    const opt = body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {};
+    const r = await fetch(path,opt); const j = await r.json();
+    if(!j.ok){ toast('失败：'+(j.message||'未知错误')); return null; }
+    return j;
+  }catch(e){ toast('连接失败'); $('connBadge').textContent='离线'; $('connBadge').classList.add('off'); return null; }
+}
+function setSeg(groupId, attr, val, prefix){
+  document.querySelectorAll('#'+groupId+' button').forEach(b=>{
+    b.classList.toggle('on', b.getAttribute(attr)===String(val));
+  });
+}
+const STATE_NAMES=['未知','启动中','配网中','空闲','连接中','聆听中','说话中','播报中','升级中','激活中','音频测试','严重错误'];
+
+async function poll(){
+  const s = await api('/api/status'); if(!s) return;
+  $('connBadge').textContent='在线'; $('connBadge').classList.remove('off');
+  $('devState').textContent = STATE_NAMES[s.device_state] ?? ('状态 '+s.device_state);
+  $('voice').textContent = s.voice_detected?'检测中':'无';
+  $('ip').textContent = s.ip; $('ipText').textContent='设备地址 '+s.ip+' · 端口 8080';
+  $('board').textContent = s.board;
+  const b=s.battery||{};
+  $('batPct').textContent=(b.level??0)+'%'+(b.charging?' ⚡充电中':'');
+  $('batBar').style.width=(b.level??0)+'%';
+  $('batMv').textContent='电压 '+(b.mv??0)+' mV';
+  const m=s.motor||{};
+  $('angH').textContent=(m.horizontal??0).toFixed(1)+'°';
+  $('angV').textContent=(m.vertical??0).toFixed(1)+'°';
+  if(s.skyeye!==undefined){
+    $('skyBtn').textContent=s.skyeye?'关闭天眼':'开启天眼';
+    $('skyBtn').classList.toggle('on',!!s.skyeye);
+    $('skyTip').textContent=s.skyeye?'推流中：http://moss-cam.local':'推流地址：http://moss-cam.local';
+  }
+  red=s.led?.red_breath_level??0; setSeg('redBtns','data-r',red); $('redVal').textContent=red;
+}
+
+$('effectBtns').onclick=e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  effect=b.dataset.e; setSeg('effectBtns','data-e',effect);
+  const color=$('ledColor').value, period=+$('ledPeriod').value;
+  api('/api/led',{effect,color,period})?.then(j=>j&&toast('灯效已切换'));
+};
+$('ledPeriod').oninput=e=>$('periodVal').textContent=e.target.value+' ms';
+$('ledColor').onchange=()=>{ if(effect!=='off') api('/api/led',{effect,color:$('ledColor').value,period:+$('ledPeriod').value}); };
+$('redBtns').onclick=e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  red=+b.dataset.r; setSeg('redBtns','data-r',red); $('redVal').textContent=red;
+  api('/api/led/red',{level:red})?.then(j=>j&&toast('红灯等级 '+red));
+};
+$('axisBtns').onclick=e=>{const b=e.target.closest('button');if(!b)return;axis=b.dataset.a;setSeg('axisBtns','data-a',axis);};
+$('dirBtns').onclick=e=>{const b=e.target.closest('button');if(!b)return;dir=+b.dataset.d;setSeg('dirBtns','data-d',dir);};
+$('motorAngle').oninput=e=>$('angleVal').textContent=e.target.value+'°';
+$('motorSpeed').oninput=e=>$('speedVal').textContent=e.target.value+' RPM';
+$('rotateBtn').onclick=()=>api('/api/motor',{axis,angle:+$('motorAngle').value,direction:dir,speed:+$('motorSpeed').value})
+  ?.then(j=>j&&toast('电机转动中'));
+$('stopBtn').onclick=()=>api('/api/motor/stop',{axis})?.then(j=>j&&toast('已停止'));
+$('skyBtn').onclick=()=>{
+  const start=$('skyBtn').textContent==='开启天眼';
+  api('/api/skyeye',{start})?.then(j=>j&&toast(start?'天眼已开启':'天眼已关闭'));
+};
+$('rebootBtn').onclick=()=>{
+  if(!confirm('确定重启设备？当前对话与推流会中断。'))return;
+  api('/api/reboot',{})?.then(j=>j&&toast('正在重启…'));
+};
+
+poll(); setInterval(poll,2000);
+</script>
+</body>
+</html>

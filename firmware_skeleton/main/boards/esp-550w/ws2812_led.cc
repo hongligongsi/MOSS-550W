@@ -1,0 +1,538 @@
+// ============================================================================
+// 文件：ws2812_led.cc
+// 模块：WS2812 双灯链灯效状态机实现
+// 职责：驱动主链 GPIO48×4 与子链 GPIO7×2 两条独立 RMT 灯带；用 50Hz esp_timer 统一算帧，实现 7 种效果、设备状态映射、瞬态反馈与天眼红灯覆盖层。
+// 依据：反编译 FUN_4201b418(setRedBreathLevel) / FUN_4201b108(1000ms 渐灭) / "Device state LED effects ..." 互斥日志；上游 single_led.cc 的 led_strip 驱动用法。
+// 依赖：config.h、led/led.h、application.h、led_strip.h、esp_timer.h、esp_log.h。
+// 注意：led_strip_refresh 失败不 panic，下一帧重试；红灯覆盖层优先级最高，设备状态控制标志非 0 时会忽略并记 Device state LED effects 日志。
+// ============================================================================
+#include "ws2812_led.h"
+#include "application.h"
+#include "config.h"
+
+#include <esp_log.h>
+#include <algorithm>
+#include <cmath>
+
+#define TAG "MossLedStrip"
+
+namespace {
+// 亮度基准沿用上游 SingleLed 的 0~255 尺度：WS2812 很亮，数值不必大。
+constexpr uint8_t kDefaultBrightness = 4;
+constexpr uint8_t kHighBrightness    = 16;
+constexpr uint8_t kLowBrightness     = 2;
+
+constexpr uint32_t COL_OFF   = 0x000000;
+constexpr uint32_t COL_BLUE  = 0x0000FF;
+constexpr uint32_t COL_RED   = 0xFF0000;
+constexpr uint32_t COL_GREEN = 0x00FF00;
+constexpr uint32_t COL_CYAN  = 0x00FFFF;
+}  // namespace
+
+// ============================================================================
+// 单例与生命周期
+// ============================================================================
+MossLedStrip& MossLedStrip::GetInstance() {
+    static MossLedStrip instance;
+    return instance;
+}
+
+// ---------------------------------------------------------------------------
+// 初始化两条灯链与动画定时器（板型构造函数经 InitializeLed() 调用一次）
+// 参数：main_pin/count  主链引脚与颗数（V3.0 实测 GPIO48 × 4）
+//       sub_pin/count   子链引脚与颗数（V3.0 实测 GPIO7 × 2，即 1313 灯组）
+// 流程：钳位颗数到 MOSS_LED_MAX_PIXELS → 各建一条 RMT 灯带 → 清屏
+//       → 创建 50Hz 周期定时器 → 立刻套用当前设备状态灯效
+// 设计：两条链各自独立 handle，但共用同一帧循环与同一份像素数组，
+//       子链按 main_px[i % main_count] 映射，形成两链呼应的"眼睛"效果。
+// 容错：任一链初始化失败只置空 handle 并打日志，另一条仍正常工作；
+//       定时器创建失败则退化为静态灯效（不会崩系统）。
+// ---------------------------------------------------------------------------
+void MossLedStrip::Init(gpio_num_t main_pin, int main_count,
+                        gpio_num_t sub_pin,  int sub_count) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (initialized_) {
+        return;
+    }
+
+    main_count_ = std::min(std::max(main_count, 0), MOSS_LED_MAX_PIXELS);
+    sub_count_  = std::min(std::max(sub_count,  0), MOSS_LED_MAX_PIXELS);
+
+    // --- 主链 GPIO48 ---
+    if (main_pin != GPIO_NUM_NC && main_count_ > 0) {
+        led_strip_config_t strip_config = {};
+        strip_config.strip_gpio_num = main_pin;
+        strip_config.max_leds = main_count_;
+        strip_config.color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB;
+        strip_config.led_model = LED_MODEL_WS2812;
+
+        led_strip_rmt_config_t rmt_config = {};
+        rmt_config.resolution_hz = 10 * 1000 * 1000;  // 10MHz，与上游 SingleLed 一致
+
+        esp_err_t err = led_strip_new_rmt_device(&strip_config, &rmt_config, &main_strip_);
+        if (err == ESP_OK) {
+            led_strip_clear(main_strip_);
+            ESP_LOGI(TAG, "Main strip ready: GPIO%d x %d", main_pin, main_count_);
+        } else {
+            ESP_LOGE(TAG, "Main strip init failed: 0x%x", err);
+            main_strip_ = nullptr;
+        }
+    }
+
+    // --- 子链 GPIO7 ---
+    if (sub_pin != GPIO_NUM_NC && sub_count_ > 0) {
+        led_strip_config_t strip_config = {};
+        strip_config.strip_gpio_num = sub_pin;
+        strip_config.max_leds = sub_count_;
+        strip_config.color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB;
+        strip_config.led_model = LED_MODEL_WS2812;
+
+        led_strip_rmt_config_t rmt_config = {};
+        rmt_config.resolution_hz = 10 * 1000 * 1000;
+
+        esp_err_t err = led_strip_new_rmt_device(&strip_config, &rmt_config, &sub_strip_);
+        if (err == ESP_OK) {
+            led_strip_clear(sub_strip_);
+            ESP_LOGI(TAG, "Sub strip ready: GPIO%d x %d", sub_pin, sub_count_);
+        } else {
+            ESP_LOGE(TAG, "Sub strip init failed: 0x%x, running with main only", err);
+            sub_strip_ = nullptr;
+        }
+    }
+
+    // --- 50Hz 动画定时器：所有效果在一帧里统一计算，避免多处 led_strip_refresh 打架 ---
+    esp_timer_create_args_t timer_args = {
+        .callback = [](void* arg) {
+            static_cast<MossLedStrip*>(arg)->OnTimer();
+        },
+        .arg = this,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "moss_led_anim",
+        .skip_unhandled_events = true,   // 卡顿时丢帧，不堆积
+    };
+    if (esp_timer_create(&timer_args, &timer_) == ESP_OK) {
+        esp_timer_start_periodic(timer_, kTimerPeriodMs * 1000);
+    } else {
+        ESP_LOGE(TAG, "Failed to create LED animation timer");
+    }
+
+    initialized_ = true;
+    ApplyDeviceStateLocked();
+}
+
+MossLedStrip::~MossLedStrip() {
+    if (timer_ != nullptr) {
+        esp_timer_stop(timer_);
+        esp_timer_delete(timer_);
+        timer_ = nullptr;
+    }
+    if (main_strip_ != nullptr) {
+        led_strip_clear(main_strip_);
+        led_strip_del(main_strip_);
+    }
+    if (sub_strip_ != nullptr) {
+        led_strip_clear(sub_strip_);
+        led_strip_del(sub_strip_);
+    }
+}
+
+// ============================================================================
+// 设备状态层：框架在状态变化时调用（对应上游 SingleLed::OnStateChanged）
+// 原厂 550W 在此之外还有 setRedBreathLevel 覆盖层，见下方 SetRedBreathLevel()
+// ============================================================================
+void MossLedStrip::OnStateChanged() {
+    auto& app = Application::GetInstance();
+    auto state = app.GetDeviceState();
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    last_state_ = static_cast<int>(state);
+
+    // 覆盖层（天眼红灯 / 瞬态 Pulse）播放期间，设备状态只记录不抢灯
+    // —— 对应反编译 FUN_4201b418 偏移 0x30 的"设备状态控制中"互斥标志
+    if (current_.overlay && current_.persistent) {
+        ESP_LOGI(TAG, "Device state changed to %d, overlay active -> keep current effect",
+                 last_state_);
+        return;
+    }
+
+    // listening 时的动态亮度在 OnTimer() 中实时读取，不必在这里采样
+    ApplyDeviceStateLocked();
+}
+
+// ---------------------------------------------------------------------------
+// 设备状态 → 灯效映射表（须在持锁状态下调用，函数名 Locked 即此约定）
+//   Starting          蓝闪 100ms   启动自检
+//   WifiConfiguring   蓝闪 500ms   等待配网（慢闪便于识别）
+//   Idle              青色呼吸      待机"眼睛"缓慢明灭（复刻向 550W 的柔和呈现）
+//   Connecting        蓝色常亮
+//   Listening/测试    红色低亮      亮度在 OnTimer 里跟随 IsVoiceDetected 动态调整
+//   Speaking/通知     绿色常亮
+//   Upgrading         绿闪 100ms   OTA 中
+//   Activating        绿闪 500ms   激活中
+//   其他              Off
+// 这些原样复刻上游 SingleLed 的语义，保证与框架状态机行为一致。
+// ---------------------------------------------------------------------------
+void MossLedStrip::ApplyDeviceStateLocked() {
+    Effect e;
+    switch (last_state_) {
+        case static_cast<int>(kDeviceStateStarting):
+            e = {MossLedEffect::Blink, COL_BLUE, 100, kDefaultBrightness, true, false};
+            break;
+        case static_cast<int>(kDeviceStateWifiConfiguring):
+            e = {MossLedEffect::Blink, COL_BLUE, 500, kDefaultBrightness, true, false};
+            break;
+        case static_cast<int>(kDeviceStateIdle):
+            // 待机呼吸：MOSS "眼睛"缓慢明灭（550W 特色，原厂为关闭，这里做柔和呈现）
+            e = {MossLedEffect::Breath, COL_CYAN, 2400, kDefaultBrightness, true, false};
+            break;
+        case static_cast<int>(kDeviceStateConnecting):
+            e = {MossLedEffect::Solid, COL_BLUE, 0, kDefaultBrightness, true, false};
+            break;
+        case static_cast<int>(kDeviceStateListening):
+        case static_cast<int>(kDeviceStateAudioTesting):
+            e = {MossLedEffect::Solid, COL_RED, 0, kLowBrightness, true, false};
+            break;
+        case static_cast<int>(kDeviceStateSpeaking):
+        case static_cast<int>(kDeviceStateNotifying):
+            e = {MossLedEffect::Solid, COL_GREEN, 0, kDefaultBrightness, true, false};
+            break;
+        case static_cast<int>(kDeviceStateUpgrading):
+            e = {MossLedEffect::Blink, COL_GREEN, 100, kDefaultBrightness, true, false};
+            break;
+        case static_cast<int>(kDeviceStateActivating):
+            e = {MossLedEffect::Blink, COL_GREEN, 500, kDefaultBrightness, true, false};
+            break;
+        default:
+            e = {MossLedEffect::Off, COL_OFF, 0, 0, true, false};
+            break;
+    }
+    SetEffectLocked(e);
+}
+
+// 系统独占状态判定：Starting / WifiConfiguring / Upgrading / Activating
+// 期间灯效要表达系统进度，不允许天眼红灯覆盖。对应反编译 FUN_4201b418
+// 开头读取的"设备状态控制中"标志，命中时打印 Device state LED effects... 并返回。
+bool MossLedStrip::IsDeviceStateExclusive() const {
+    // 这些阶段灯效由系统状态独占，天眼红灯不覆盖（原厂 FUN_4201b418 同款判断）
+    return last_state_ == static_cast<int>(kDeviceStateStarting) ||
+           last_state_ == static_cast<int>(kDeviceStateWifiConfiguring) ||
+           last_state_ == static_cast<int>(kDeviceStateUpgrading) ||
+           last_state_ == static_cast<int>(kDeviceStateActivating);
+}
+
+// ============================================================================
+// 天眼红灯：逐分支还原反编译 FUN_4201b418
+//   原厂伪代码：
+//     if (this->stateControlled != 0) { log("Device state LED effects..."); return; }
+//     if (level == 0) { fadeOut(this, 1000); return; }
+//     if (level == 1) color = 100;               // 红色呼吸
+//     if (level == 2) color = 0xFF0000;          // 红色常亮
+//     if (level 非 0/1/2) log("Unknown RedBreathLevel: %d")
+// ============================================================================
+void MossLedStrip::SetRedBreathLevel(int level) {
+    if (IsDeviceStateExclusive()) {
+        ESP_LOGI(TAG, "Device state LED effects active, ignore RedBreathLevel=%d", level);
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!initialized_) {
+        red_level_ = level;
+        return;
+    }
+
+    switch (level) {
+        case 0:
+            red_level_ = 0;
+            StartFadeLocked(COL_OFF, 1000);   // FUN_4201b108(this, 1000)
+            break;
+        case 1: {
+            red_level_ = 1;
+            Effect e{MossLedEffect::Breath, COL_RED, 1000, 100, true, true};
+            SetEffectLocked(e);
+            break;
+        }
+        case 2: {
+            red_level_ = 2;
+            // 0x1e(30) 是原厂周期参数；推流期间用红色常亮更明确地提示"摄像头工作中"
+            Effect e{MossLedEffect::Solid, COL_RED, 0, 255, true, true};
+            SetEffectLocked(e);
+            break;
+        }
+        default:
+            ESP_LOGW(TAG, "Unknown RedBreathLevel: %d", level);
+            break;
+    }
+}
+
+// ============================================================================
+// 通用覆盖效果 / 瞬态脉冲
+// ============================================================================
+// ---------------------------------------------------------------------------
+// 覆盖层接口组（优先级：天眼红灯覆盖层 > 本组 > 设备状态层）
+// Effect 结构六字段：type / color / period_ms / brightness / persistent / overlay
+//   persistent=true  常驻，直到下次显式切换（设备状态层就是这样）
+//   persistent=false 一次性，OnTimer 检测到 elapsed>=period 后自动回状态灯效
+//   overlay=true     标记为覆盖层，OnStateChanged 期间不会被状态切换抢走
+// ---------------------------------------------------------------------------
+// PlayEffect：通用覆盖效果，Web 后台 /api/led 走这里，brightness 固定 255。
+void MossLedStrip::PlayEffect(MossLedEffect effect, uint32_t color,
+                              uint16_t period_ms, bool persistent) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!initialized_) {
+        return;
+    }
+    Effect e{effect, color, period_ms, 255, persistent, true};
+    SetEffectLocked(e);
+}
+
+// Pulse：一次性脉冲反馈（电机转动、按钮点击等），
+// 用半个呼吸周期做"亮一下再淡出"，播完自动恢复设备状态灯效。
+void MossLedStrip::Pulse(uint32_t color, uint16_t duration_ms) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!initialized_) {
+        return;
+    }
+    // 用半个呼吸周期形成"亮一下再淡出"，播完自动回状态灯效
+    Effect e{MossLedEffect::Breath, color, duration_ms, 96, false, true};
+    SetEffectLocked(e);
+}
+
+// 清除覆盖层并立刻回到设备状态灯效（天眼停止后由渐灭结束路径间接调用）。
+void MossLedStrip::ClearOverlay() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    red_level_ = 0;
+    ApplyDeviceStateLocked();
+}
+
+void MossLedStrip::SetBrightness(uint8_t brightness) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    brightness_ = brightness;
+}
+
+// 切换当前效果并重置帧计时器；只改内存状态，实际刷灯在下一个 50Hz 帧完成。
+void MossLedStrip::SetEffectLocked(const Effect& e) {
+    current_ = e;
+    elapsed_ms_ = 0;
+    fading_ = false;
+}
+
+// 启动颜色渐变（对应反编译 FUN_4201b108(this, 1000) 的 1 秒渐灭）
+// 记录起点=last_main_color_、终点=to、时长，置 fading_=true；
+// RenderFrame 每帧线性插值，t>=1 时自动结束并恢复设备状态灯效。
+void MossLedStrip::StartFadeLocked(uint32_t to, uint16_t duration_ms) {
+    fade_from_ = last_main_color_;
+    fade_to_ = to;
+    fade_elapsed_ = 0;
+    fade_duration_ = std::max(duration_ms, static_cast<uint16_t>(kTimerPeriodMs));
+    fading_ = true;
+    elapsed_ms_ = 0;
+}
+
+// ============================================================================
+// 动画主循环（50Hz）
+// ============================================================================
+// ---------------------------------------------------------------------------
+// 50Hz 帧循环（ESP_TIMER_TASK 派发，非中断上下文，故可安全加 mutex）
+// 每帧做三件事：
+//   1) elapsed_ms_ 累加一个周期，一次性效果到期则回状态灯效
+//   2) Listening/AudioTesting 状态下按 IsVoiceDetected() 实时切高/低亮度
+//      （上游 SingleLed 在 OnStateChanged 里采样一次，这里放到帧循环更跟手）
+//   3) RenderFrame() 算像素并刷两条链
+// ---------------------------------------------------------------------------
+void MossLedStrip::OnTimer() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!initialized_) {
+        return;
+    }
+
+    elapsed_ms_ += kTimerPeriodMs;
+
+    // 一次性效果播完 -> 回到设备状态灯效
+    if (!current_.persistent && !fading_ && elapsed_ms_ >= current_.period_ms) {
+        ApplyDeviceStateLocked();
+    }
+
+    // 聆听状态：跟随语音检测实时调亮度（上游 SingleLed 在 OnStateChanged 里做，
+    // 这里放到帧循环，响应更跟手）
+    if (!current_.overlay &&
+        (last_state_ == static_cast<int>(kDeviceStateListening) ||
+         last_state_ == static_cast<int>(kDeviceStateAudioTesting))) {
+        current_.brightness = Application::GetInstance().IsVoiceDetected()
+                                  ? kHighBrightness : kLowBrightness;
+    }
+
+    RenderFrame();
+}
+
+// ---------------------------------------------------------------------------
+// 计算一帧像素并输出（所有效果在此统一算帧，避免多处 refresh 打架）
+// 分支 A：fading_ 为真 → 只在 fade_from_..fade_to_ 间做线性插值，填满主链，
+//         t>=1 时清 fading_ 并 ApplyDeviceStateLocked() 恢复状态灯效。
+// 分支 B：按 current_.type 算效果。phase = elapsed_ms_ % period（period=0 用 1 兜底）：
+//   Off       全灭
+//   Solid     全链同色 × brightness
+//   Blink     phase < period/2 亮，否则灭
+//   Breath    (1-cos(2π·phase/period))/2 得 0..1 平滑呼吸
+//   Rainbow   每颗灯珠按 (时间 + 位置) 偏移色相，HSV→RGB
+//   Chase     单点亮头随时间在链上循环前进，其余留 8/255 余辉
+//   KnightRider 亮点来回扫描，相邻一颗留 1/3 亮度拖尾
+// 最后：子链按主链相位映射 → 记录 last_main_color_ 供渐灭取起点 → WriteStrip×2。
+// ---------------------------------------------------------------------------
+void MossLedStrip::RenderFrame() {
+    std::array<uint32_t, MOSS_LED_MAX_PIXELS> main_px{};
+    std::array<uint32_t, MOSS_LED_MAX_PIXELS> sub_px{};
+
+    if (fading_) {
+        fade_elapsed_ += kTimerPeriodMs;
+        float t = static_cast<float>(fade_elapsed_) / fade_duration_;
+        if (t > 1.0f) t = 1.0f;
+        uint32_t c = LerpColor(fade_from_, fade_to_, t);
+        for (int i = 0; i < main_count_; ++i) main_px[i] = c;
+        if (t >= 1.0f) {
+            fading_ = false;
+            ApplyDeviceStateLocked();   // 渐灭结束后恢复状态灯效
+        }
+    } else {
+        // 常亮/全灭等无周期效果 period=0，用 1 兜底避免取模除零
+        const uint16_t period = std::max<uint16_t>(current_.period_ms, 1);
+        const uint16_t phase = static_cast<uint16_t>(elapsed_ms_ % period);
+
+        switch (current_.type) {
+            case MossLedEffect::Off: {
+                for (int i = 0; i < main_count_; ++i) main_px[i] = COL_OFF;
+                break;
+            }
+            case MossLedEffect::Solid: {
+                uint32_t c = ScaleColor(current_.color, current_.brightness);
+                for (int i = 0; i < main_count_; ++i) main_px[i] = c;
+                break;
+            }
+            case MossLedEffect::Blink: {
+                // 每 period 翻转一次亮/灭
+                uint32_t c = (phase < period / 2)
+                                 ? ScaleColor(current_.color, current_.brightness)
+                                 : COL_OFF;
+                for (int i = 0; i < main_count_; ++i) main_px[i] = c;
+                break;
+            }
+            case MossLedEffect::Breath: {
+                float rad = 2.0f * 3.14159265f * phase / period;
+                float v = (1.0f - std::cos(rad)) / 2.0f;   // 0..1 平滑呼吸
+                uint32_t c = ScaleColor(current_.color,
+                                        static_cast<int>(v * current_.brightness));
+                for (int i = 0; i < main_count_; ++i) main_px[i] = c;
+                break;
+            }
+            case MossLedEffect::Rainbow: {
+                for (int i = 0; i < main_count_; ++i) {
+                    uint8_t h = static_cast<uint8_t>(
+                        (static_cast<uint32_t>(elapsed_ms_) * 256 / period +
+                         static_cast<uint32_t>(i) * 256 / std::max(main_count_, 1)) & 0xFF);
+                    main_px[i] = ScaleColor(HsvToRgb(h, 255, 255), current_.brightness);
+                }
+                break;
+            }
+            case MossLedEffect::Chase: {
+                int head = static_cast<int>(elapsed_ms_ * main_count_ / period) % main_count_;
+                uint32_t lit = ScaleColor(current_.color, current_.brightness);
+                for (int i = 0; i < main_count_; ++i) {
+                    main_px[i] = (i == head) ? lit : ScaleColor(current_.color, 8);
+                }
+                break;
+            }
+            case MossLedEffect::KnightRider: {
+                int pos = (phase < period / 2)
+                              ? static_cast<int>(phase * 2 * main_count_ / period)
+                              : static_cast<int>((period - phase) * 2 * main_count_ / period);
+                uint32_t lit = ScaleColor(current_.color, current_.brightness);
+                for (int i = 0; i < main_count_; ++i) {
+                    int d = std::abs(i - pos);
+                    main_px[i] = (d == 0) ? lit
+                               : (d == 1) ? ScaleColor(current_.color, current_.brightness / 3)
+                                          : COL_OFF;
+                }
+                break;
+            }
+        }
+    }
+
+    // 子链 1313 组：跟随主链相位，形成两链呼应的"眼睛"效果
+    for (int i = 0; i < sub_count_; ++i) {
+        sub_px[i] = main_px[i % std::max(main_count_, 1)];
+    }
+
+    if (main_count_ > 0) last_main_color_ = main_px[0];
+
+    WriteStrip(main_strip_, main_count_, main_px);
+    WriteStrip(sub_strip_, sub_count_, sub_px);
+}
+
+// 把像素数组刷到一条灯链：先乘全局 brightness_，再拆成 r/g/b 逐颗 set_pixel。
+// strip 为 nullptr（该链初始化失败）时直接返回，保证单链可用。
+void MossLedStrip::WriteStrip(led_strip_handle_t strip, int count,
+                              const std::array<uint32_t, MOSS_LED_MAX_PIXELS>& pixels) {
+    if (strip == nullptr) {
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        uint32_t c = ScaleColor(pixels[i], brightness_);
+        // led_strip 配置为 GRB 分量序，但 API 仍按 (r,g,b) 传参，驱动内部重排
+        led_strip_set_pixel(strip, i,
+                            static_cast<uint8_t>((c >> 16) & 0xFF),
+                            static_cast<uint8_t>((c >> 8) & 0xFF),
+                            static_cast<uint8_t>(c & 0xFF));
+    }
+    // 不 ESP_ERROR_CHECK：RMT 偶发失败时下一帧会自然重试，避免在定时器任务里崩系统
+    led_strip_refresh(strip);
+}
+
+// ============================================================================
+// 颜色工具
+// ============================================================================
+// ---------------------------------------------------------------------------
+// 颜色工具组（纯函数，无状态、可在任意上下文调用）
+//   ScaleColor  按 factor/255 等比缩放 RGB；>=255 原样返回，<=0 返回全灭
+//   LerpColor   逐通道线性插值，供渐灭使用
+//   HsvToRgb    h:0~255→0~360°，s/v:0~255；标准六段 HSV 转换，供彩虹效果使用
+// 颜色统一用 0x00RRGGBB 表示，MossRgb() 负责打包（见 ws2812_led.h）。
+// ---------------------------------------------------------------------------
+uint32_t MossLedStrip::ScaleColor(uint32_t color, int factor) {
+    if (factor >= 255) return color;
+    if (factor <= 0) return COL_OFF;
+    int r = static_cast<int>((color >> 16) & 0xFF) * factor / 255;
+    int g = static_cast<int>((color >> 8) & 0xFF) * factor / 255;
+    int b = static_cast<int>(color & 0xFF) * factor / 255;
+    return MossRgb(static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b));
+}
+
+uint32_t MossLedStrip::LerpColor(uint32_t a, uint32_t b, float t) {
+    auto ch = [t](uint32_t x, uint32_t y) -> uint8_t {
+        return static_cast<uint8_t>(static_cast<int>(x) +
+                                    static_cast<float>(static_cast<int>(y) -
+                                                       static_cast<int>(x)) * t);
+    };
+    return MossRgb(ch((a >> 16) & 0xFF, (b >> 16) & 0xFF),
+                   ch((a >> 8) & 0xFF, (b >> 8) & 0xFF),
+                   ch(a & 0xFF, b & 0xFF));
+}
+
+uint32_t MossLedStrip::HsvToRgb(uint8_t h, uint8_t s, uint8_t v) {
+    // h: 0~255 映射到 0~360°；s/v: 0~255
+    float hh = static_cast<float>(h) * 360.0f / 255.0f;
+    float ss = static_cast<float>(s) / 255.0f;
+    float vv = static_cast<float>(v) / 255.0f;
+    float c = vv * ss;
+    float x = c * (1.0f - std::fabs(std::fmod(hh / 60.0f, 2.0f) - 1.0f));
+    float m = vv - c;
+    float r = 0, g = 0, b = 0;
+    if      (hh < 60)  { r = c; g = x; }
+    else if (hh < 120) { r = x; g = c; }
+    else if (hh < 180) { g = c; b = x; }
+    else if (hh < 240) { g = x; b = c; }
+    else if (hh < 300) { r = x; b = c; }
+    else               { r = c; b = x; }
+    return MossRgb(static_cast<uint8_t>((r + m) * 255),
+                   static_cast<uint8_t>((g + m) * 255),
+                   static_cast<uint8_t>((b + m) * 255));
+}
