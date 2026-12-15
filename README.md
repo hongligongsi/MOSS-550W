@@ -1,5 +1,9 @@
 # MOSS 550W · 小智 AI 复刻固件骨架
 
+![MOSS 550W V3.0 小智 AI 智能中枢](assets/moss-550w-v30.jpg)
+
+> 上图为原硬件项目 V3.0 官方宣传图，版权归原作者 `zk272761180` 及相应权利人所有，仅用于说明本项目所复刻的硬件对象，不受本项目 MIT 许可覆盖。
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-ESP32--S3-000000.svg)](https://www.espressif.com/en/products/socs/esp32-s3)
 [![Framework](https://img.shields.io/badge/Framework-xiaozhi--esp32-2ea44f.svg)](https://github.com/78/xiaozhi-esp32)
