@@ -110,4 +110,13 @@
 // ---------- 板型标识（必须与 config.json 的 type 一致）----------
 #define ESP550W_BOARD_TYPE        "esp-550w"
 
+// ---------- 版本信息 ----------
+// 集中定义，供 OTA 工具、Web 后台等统一引用，避免多处硬编码不一致。
+// FW_VERSION：本复刻固件版本（区别于作者原厂 V2.1，勿混淆）。
+// HW_VERSION：对应硬件板型 V3.0（ESP32-S3-WROOM-1-N16R8）。
+#ifndef FW_VERSION
+#define FW_VERSION                "3.0.0-replica"
+#endif
+#define ESP550W_HW_VERSION        "V3.0"
+
 #endif // ESP_550W_CONFIG_H

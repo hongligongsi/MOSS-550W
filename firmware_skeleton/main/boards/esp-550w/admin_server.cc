@@ -21,6 +21,11 @@
 #include <esp_http_server.h>
 #include <esp_netif.h>
 #include <esp_system.h>
+#include <esp_chip_info.h>        // 芯片型号 / 核数 / Flash / PSRAM 能力位
+#include <esp_idf_version.h>      // ESP-IDF 版本字符串
+#include <esp_heap_caps.h>        // 内部 / PSRAM 堆剩余量
+#include <esp_wifi.h>             // WiFi RSSI 信号强度
+#include <freertos/FreeRTOS.h>    // xTaskGetTickCount：运行时间 uptime
 // ESP-IDF v6 已移除独立 mdns 组件（仅剩 lwIP 内置 mdns，API 不兼容）。
 // 默认不启用 mDNS，管理后台通过设备 IP 访问；若你的环境仍有旧 mdns 组件，
 // 可在 sdkconfig 或编译选项定义 CONFIG_ESP_550W_HAS_LEGACY_MDNS=1 重新启用。
@@ -31,6 +36,8 @@
 
 #include <cstring>
 #include <cstdlib>
+#include <cstdio>       // snprintf
+#include <inttypes.h>   // PRIu32 等可移植整数格式宏
 #include <string>
 
 #define TAG "AdminServer"
@@ -118,12 +125,61 @@ std::string GetLocalIp() {
 }
 
 // ============================================================================
+// OPTIONS /* —— 跨域预检（CORS preflight）
+// ============================================================================
+// 浏览器从电脑上的静态预览页 fetch 真机接口时，POST 带 application/json
+// 属于"非简单请求"，会先发 OPTIONS 预检。若设备不响应，POST 会被浏览器拦截。
+// 这里对任意路径的 OPTIONS 统一返回允许的头与方法，使静态页可直连真机。
+// 安全提示：本后台无鉴权，仅应在可信局域网内使用；生产环境请加 token 校验。
+esp_err_t HandleOptions(httpd_req_t* req) {
+    httpd_resp_set_status(req, "204 No Content");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type");
+    httpd_resp_set_hdr(req, "Access-Control-Max-Age", "86400");
+    httpd_resp_set_hdr(req, "Content-Length", "0");
+    return httpd_resp_send(req, nullptr, 0);
+}
+
+// ============================================================================
 // GET / —— 管理界面
 // ============================================================================
 esp_err_t HandleRoot(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, ADMIN_PAGE_HTML, HTTPD_RESP_USE_STRLEN);
+}
+
+// ---- 工具：把 esp_chip_model_t 转成可读名称 ----
+const char* GetChipName() {
+    esp_chip_info_t info;
+    esp_chip_info(&info);
+    switch (info.model) {
+        case CHIP_ESP32:     return "ESP32";
+        case CHIP_ESP32S2:   return "ESP32-S2";
+        case CHIP_ESP32S3:   return "ESP32-S3";
+        case CHIP_ESP32C3:   return "ESP32-C3";
+        case CHIP_ESP32C6:   return "ESP32-C6";
+        case CHIP_ESP32H2:   return "ESP32-H2";
+        case CHIP_ESP32P4:   return "ESP32-P4";
+        default:             return "Unknown";
+    }
+}
+
+// ---- 工具：把 tick 转成 "1d 2h 3m 4s" 运行时长 ----
+std::string FormatUptime() {
+    // FreeRTOS tick 频率在 IDF 中固定为 100Hz（configTICK_RATE_HZ=100）
+    uint32_t seconds = xTaskGetTickCount() / 100;
+    uint32_t days = seconds / 86400;
+    uint32_t hours = (seconds % 86400) / 3600;
+    uint32_t mins = (seconds % 3600) / 60;
+    uint32_t secs = seconds % 60;
+    char buf[48];
+    // 用 PRIu32 保证 uint32_t 在 xtensa(unsigned long) 上格式正确，避免 -Werror=format
+    snprintf(buf, sizeof(buf),
+             "%" PRIu32 "d %" PRIu32 "h %" PRIu32 "m %" PRIu32 "s",
+             days, hours, mins, secs);
+    return std::string(buf);
 }
 
 // ============================================================================
@@ -180,6 +236,38 @@ esp_err_t HandleStatus(httpd_req_t* req) {
     cJSON_AddNumberToObject(root, "skyeye_clients", skyeye.GetClientCount());
     std::string skyeye_url = skyeye.GetAccessUrl() + "stream";
     cJSON_AddStringToObject(root, "skyeye_url", skyeye_url.c_str());
+
+    // ---- version：固件 / 硬件 / SDK 版本 ----
+    cJSON* ver = cJSON_CreateObject();
+    cJSON_AddStringToObject(ver, "firmware", FW_VERSION);              // 复刻固件版本
+    cJSON_AddStringToObject(ver, "hardware", ESP550W_HW_VERSION);      // 硬件板型版本
+    cJSON_AddStringToObject(ver, "idf", esp_get_idf_version());        // ESP-IDF 版本
+    cJSON_AddStringToObject(ver, "board", ESP550W_BOARD_TYPE);         // 板型标识
+    cJSON_AddItemToObject(root, "version", ver);
+
+    // ---- system：芯片 / 内存 / 运行时长 / WiFi 信号 ----
+    cJSON* sys = cJSON_CreateObject();
+    esp_chip_info_t chip;
+    esp_chip_info(&chip);
+    cJSON_AddStringToObject(sys, "chip", GetChipName());
+    cJSON_AddNumberToObject(sys, "cores", chip.cores);
+    cJSON_AddNumberToObject(sys, "chip_revision", chip.revision);
+    // IDF v6 的 esp_chip_info_t 已无 flash_size 字段；按 N16R8 标称 16MB 填写
+    cJSON_AddNumberToObject(sys, "flash_mb", 16);
+    // PSRAM 是否可用：以 SPIRAM 堆总量判断，比 features 位更可靠
+    bool psram_ok = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
+    cJSON_AddBoolToObject(sys, "psram", psram_ok);
+    cJSON_AddNumberToObject(sys, "heap_free_kb", esp_get_free_heap_size() / 1024);
+    cJSON_AddNumberToObject(sys, "heap_min_kb", esp_get_minimum_free_heap_size() / 1024);
+    cJSON_AddNumberToObject(sys, "psram_free_kb", heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+    cJSON_AddStringToObject(sys, "uptime", FormatUptime().c_str());
+
+    // WiFi RSSI：仅 STA 已连接时有意义，未连接填 0 由前端显示"—"
+    wifi_ap_record_t ap;
+    int rssi = 0;
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) rssi = ap.rssi;
+    cJSON_AddNumberToObject(sys, "wifi_rssi", rssi);
+    cJSON_AddItemToObject(root, "system", sys);
 
     return SendJson(req, root);
 }
@@ -309,6 +397,8 @@ esp_err_t HandleReboot(httpd_req_t* req) {
 // ---- URI 注册表 ----
 // 只给前 4 个字段（不同 IDF 版本该结构体尾部字段数不同，剩余自动零初始化）
 httpd_uri_t kUris[] = {
+    // 通配 OPTIONS 放最前：预检请求命中它，其余方法继续匹配具体路由
+    { "/*",              HTTP_OPTIONS, HandleOptions, nullptr },
     { "/",               HTTP_GET,  HandleRoot,      nullptr },
     { "/api/status",     HTTP_GET,  HandleStatus,    nullptr },
     { "/api/led",        HTTP_POST, HandleLed,       nullptr },

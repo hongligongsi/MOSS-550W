@@ -12,6 +12,7 @@
 #include "mcp_local_ota.h"
 #include "mcp_server.h"
 #include "mcp_skyeye.h"
+#include "../config.h"   // 统一版本定义 FW_VERSION / ESP550W_HW_VERSION
 
 #include <esp_log.h>
 #include <esp_http_server.h>

@@ -34,6 +34,12 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   .badge{margin-left:auto;font-size:12px;padding:6px 12px;border-radius:999px;
     background:#e8f1ff;color:var(--blue);font-weight:600}
   .badge.off{background:#f2f2f7;color:var(--muted)}
+  /* 设备地址配置栏：让静态预览页也能直连真机 REST 接口 */
+  .connectbar{display:flex;gap:8px;align-items:center;margin:-8px 0 18px;
+    background:var(--card);border-radius:14px;padding:12px 14px;
+    box-shadow:0 1px 3px rgba(0,0,0,.04)}
+  .connectbar input{flex:1;min-width:0}
+  .connectbar label{margin:0;white-space:nowrap;font-weight:600;color:var(--ink)}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
   .card{background:var(--card);border-radius:var(--radius);padding:20px;
     box-shadow:0 1px 3px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.04)}
@@ -85,6 +91,16 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     <span class="badge" id="connBadge">在线</span>
   </header>
 
+  <!-- 设备地址栏：
+       在真机上打开本页时留空即可（自动用相对路径，同源零配置）；
+       在电脑浏览器 / WorkBuddy 预览里打开时，填入设备 IP 点连接，
+       例如 192.168.1.50:8080，之后所有 API 都打到那台设备。 -->
+  <div class="connectbar">
+    <label for="devHost">设备地址</label>
+    <input type="text" id="devHost" placeholder="本机留空 · 远程填 192.168.1.50:8080" autocomplete="off" spellcheck="false">
+    <button class="primary" id="connectBtn">连接</button>
+  </div>
+
   <div class="grid">
     <!-- 状态仪表盘 -->
     <section class="card">
@@ -98,6 +114,24 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
       <label>电池电量 <span id="batPct">—</span></label>
       <div class="battery"><div class="bar"><i id="batBar" style="width:0%"></i></div></div>
       <div class="tip" id="batMv">—</div>
+    </section>
+
+    <!-- 系统与版本 -->
+    <section class="card">
+      <h2>🖥️ 系统与版本</h2>
+      <div class="stats">
+        <div class="stat"><div class="k">固件版本</div><div class="v small" id="fwVer">—</div></div>
+        <div class="stat"><div class="k">硬件版本</div><div class="v small" id="hwVer">—</div></div>
+        <div class="stat"><div class="k">芯片</div><div class="v small" id="chip">—</div></div>
+        <div class="stat"><div class="k">SDK 版本</div><div class="v small" id="idfVer">—</div></div>
+        <div class="stat"><div class="k">Flash</div><div class="v small" id="flash">—</div></div>
+        <div class="stat"><div class="k">PSRAM</div><div class="v small" id="psram">—</div></div>
+        <div class="stat"><div class="k">空闲内存</div><div class="v small" id="heap">—</div></div>
+        <div class="stat"><div class="k">WiFi 信号</div><div class="v small" id="rssi">—</div></div>
+      </div>
+      <label>运行时间</label>
+      <div class="v small" id="uptime" style="padding:8px 12px;background:var(--bg);border-radius:10px">—</div>
+      <div class="tip" id="sysTip">核心 1 · 修订 0</div>
     </section>
 
     <!-- 灯效控制 -->
@@ -182,6 +216,25 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
 const $ = id => document.getElementById(id);
 let effect='solid', axis='h', dir=1, red=0;
 
+// ---- 设备地址（数据源）配置 ----
+// apiBase 为空字符串表示同源：页面由设备自己托管（http://<设备IP>:8080）时，
+// 直接走相对路径，零配置、无跨域问题。
+// 页面在电脑浏览器/预览面板打开时，输入 "IP:端口" 后 apiBase 变成
+// "http://IP:端口"，所有请求打到真机；地址持久化到 localStorage 下次自动带出。
+const HOST_KEY = 'moss550w.devHost';
+let apiBase = '';
+function applyHost(host){
+  host = (host||'').trim().replace(/^https?:\/\//,'').replace(/\/+$/,'');
+  apiBase = host ? ('http://' + host) : '';
+  $('devHost').value = host;
+  if(host){ localStorage.setItem(HOST_KEY, host); }
+  else{ localStorage.removeItem(HOST_KEY); }
+  $('ipText').textContent = host ? ('已连接设备 '+host+' · 端口 8080') : '正在连接设备…';
+  poll();
+}
+$('connectBtn').onclick = () => applyHost($('devHost').value);
+$('devHost').onkeydown = e => { if(e.key==='Enter') applyHost($('devHost').value); };
+
 function toast(msg){
   const t=$('toast'); t.textContent=msg; t.classList.add('show');
   clearTimeout(toast.timer); toast.timer=setTimeout(()=>t.classList.remove('show'),1800);
@@ -189,10 +242,10 @@ function toast(msg){
 async function api(path, body){
   try{
     const opt = body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {};
-    const r = await fetch(path,opt); const j = await r.json();
+    const r = await fetch(apiBase + path,opt); const j = await r.json();
     if(j.ok===false){ toast('失败：'+(j.message||'未知错误')); return null; }
     return j;
-  }catch(e){ toast('连接失败'); $('connBadge').textContent='离线'; $('connBadge').classList.add('off'); return null; }
+  }catch(e){ toast('连接失败：请检查设备地址'); $('connBadge').textContent='离线'; $('connBadge').classList.add('off'); return null; }
 }
 function setSeg(groupId, attr, val, prefix){
   document.querySelectorAll('#'+groupId+' button').forEach(b=>{
@@ -206,8 +259,26 @@ async function poll(){
   $('connBadge').textContent='在线'; $('connBadge').classList.remove('off');
   $('devState').textContent = STATE_NAMES[s.device_state] ?? ('状态 '+s.device_state);
   $('voice').textContent = s.voice_detected?'检测中':'无';
-  $('ip').textContent = s.ip; $('ipText').textContent='设备地址 '+s.ip+' · 端口 8080';
+  $('ip').textContent = s.ip;
+  // 远程模式保留用户填的地址提示；同源模式才用设备自报 IP
+  if(!apiBase) $('ipText').textContent = '设备地址 '+s.ip+' · 端口 8080';
   $('board').textContent = s.board;
+
+  // 系统与版本信息（后端新增 version / system 对象）
+  const v=s.version||{}, sy=s.system||{};
+  $('fwVer').textContent = v.firmware||'—';
+  $('hwVer').textContent = v.hardware||'—';
+  $('chip').textContent = sy.chip||'—';
+  $('idfVer').textContent = v.idf||'—';
+  $('flash').textContent = sy.flash_mb?(sy.flash_mb+' MB'):'—';
+  $('psram').textContent = sy.psram?((sy.psram_free_kb??0)+' KB 空闲'):'无';
+  $('heap').textContent = (sy.heap_free_kb??0)+' KB';
+  $('uptime').textContent = sy.uptime||'—';
+  // RSSI：0 视为未连接
+  $('rssi').textContent = sy.wifi_rssi ? (sy.wifi_rssi+' dBm') : '未连接';
+  $('sysTip').textContent = '核心 '+sy.cores+' · 修订 '+sy.chip_revision+
+    ' · 最小堆 '+(sy.heap_min_kb??0)+' KB';
+
   const b=s.battery||{};
   $('batPct').textContent=(b.level??0)+'%'+(b.charging?' ⚡充电中':'');
   $('batBar').style.width=(b.level??0)+'%';
@@ -264,7 +335,11 @@ $('rebootBtn').onclick=()=>{
   api('/api/reboot',{})?.then(j=>j&&toast('正在重启…'));
 };
 
-poll(); setInterval(poll,2000);
+// 启动时恢复上次保存的设备地址；无保存地址则按同源模式轮询
+$('devHost').value = localStorage.getItem(HOST_KEY) || '';
+if($('devHost').value) applyHost($('devHost').value);
+else poll();
+setInterval(poll,2000);
 </script>
 </body>
 </html>
