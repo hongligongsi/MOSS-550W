@@ -27,6 +27,51 @@ constexpr uint32_t COL_BLUE  = 0x0000FF;
 constexpr uint32_t COL_RED   = 0xFF0000;
 constexpr uint32_t COL_GREEN = 0x00FF00;
 constexpr uint32_t COL_CYAN  = 0x00FFFF;
+
+// ---------------------------------------------------------------------------
+// 感知亮度整形表（perceptual shaping LUT）
+// 人眼对 LED 亮度的感知接近 gamma 1/2.2：输出占空比 d 的感知亮度约等于 d^0.45。
+// 直接按线性时间做呼吸/渐灭，观感是"前段骤降、后段拖沓"；先做 d = t^2.2 整形，
+// 时间轴就变成感知线性的，明暗过渡明显更均匀。
+// 附带收益：呼吸曲线改为查表后，50Hz 帧循环里不再每帧调用 cosf()。
+// ---------------------------------------------------------------------------
+constexpr int kShapeLutSize = 64;        // 64 级：20ms 帧间隔下肉眼无台阶
+uint8_t g_breath_lut[kShapeLutSize + 1]; // 余弦呼吸 × 感知整形
+uint8_t g_time_lut[kShapeLutSize + 1];   // 时间轴 × 感知整形（渐灭/渐显用）
+bool g_shape_lut_ready = false;
+
+void EnsureShapeLut() {
+    if (g_shape_lut_ready) return;
+    for (int i = 0; i <= kShapeLutSize; ++i) {
+        const float t = static_cast<float>(i) / kShapeLutSize;
+        // 呼吸：先余弦缓动（两端平滑），再做感知整形
+        const float breath = (1.0f - std::cos(2.0f * 3.14159265f * t)) * 0.5f;
+        const int bv = static_cast<int>(std::pow(breath, 2.2f) * 255.0f + 0.5f);
+        g_breath_lut[i] = static_cast<uint8_t>(bv > 255 ? 255 : (bv < 0 ? 0 : bv));
+        // 时间轴：纯感知线性
+        const int tv = static_cast<int>(std::pow(t, 2.2f) * 255.0f + 0.5f);
+        g_time_lut[i] = static_cast<uint8_t>(tv > 255 ? 255 : (tv < 0 ? 0 : tv));
+    }
+    g_shape_lut_ready = true;
+}
+
+// 按 0..1 相位取呼吸幅值（0~255）
+inline int BreathAmp(uint32_t phase, uint32_t period) {
+    int idx = static_cast<int>(phase * kShapeLutSize / (period ? period : 1));
+    if (idx < 0) idx = 0;
+    if (idx > kShapeLutSize) idx = kShapeLutSize;
+    return g_breath_lut[idx];
+}
+
+// 按 0..1 进度取感知整形后的时间系数（0~255）
+inline int TimeShape(float t) {
+    if (t <= 0.0f) return 0;
+    if (t >= 1.0f) return 255;
+    int idx = static_cast<int>(t * kShapeLutSize + 0.5f);
+    if (idx < 0) idx = 0;
+    if (idx > kShapeLutSize) idx = kShapeLutSize;
+    return g_time_lut[idx];
+}
 }  // namespace
 
 // ============================================================================
@@ -54,6 +99,7 @@ void MossLedStrip::Init(gpio_num_t main_pin, int main_count,
     if (initialized_) {
         return;
     }
+    EnsureShapeLut();   // 预计算感知亮度表（只算一次）
 
     main_count_ = std::min(std::max(main_count, 0), MOSS_LED_MAX_PIXELS);
     sub_count_  = std::min(std::max(sub_count,  0), MOSS_LED_MAX_PIXELS);
@@ -387,7 +433,9 @@ void MossLedStrip::RenderFrame() {
         fade_elapsed_ += kTimerPeriodMs;
         float t = static_cast<float>(fade_elapsed_) / fade_duration_;
         if (t > 1.0f) t = 1.0f;
-        uint32_t c = LerpColor(fade_from_, fade_to_, t);
+        // 感知整形：把线性时间映射成感知线性，渐灭看起来更均匀（不是前段骤降）
+        const float shaped = TimeShape(t) / 255.0f;
+        uint32_t c = LerpColor(fade_from_, fade_to_, shaped);
         for (int i = 0; i < main_count_; ++i) main_px[i] = c;
         if (t >= 1.0f) {
             fading_ = false;
@@ -417,10 +465,9 @@ void MossLedStrip::RenderFrame() {
                 break;
             }
             case MossLedEffect::Breath: {
-                float rad = 2.0f * 3.14159265f * phase / period;
-                float v = (1.0f - std::cos(rad)) / 2.0f;   // 0..1 平滑呼吸
-                uint32_t c = ScaleColor(current_.color,
-                                        static_cast<int>(v * current_.brightness));
+                // 查表代替每帧 cosf()：余弦缓动 + 感知整形，低亮度段更顺滑
+                const int amp = BreathAmp(phase, period) * current_.brightness / 255;
+                uint32_t c = ScaleColor(current_.color, amp);
                 for (int i = 0; i < main_count_; ++i) main_px[i] = c;
                 break;
             }
@@ -436,8 +483,9 @@ void MossLedStrip::RenderFrame() {
             case MossLedEffect::Chase: {
                 int head = static_cast<int>(elapsed_ms_ * main_count_ / period) % main_count_;
                 uint32_t lit = ScaleColor(current_.color, current_.brightness);
+                uint32_t tail = ScaleColor(current_.color, 8);   // 提到循环外，避免逐颗重复计算
                 for (int i = 0; i < main_count_; ++i) {
-                    main_px[i] = (i == head) ? lit : ScaleColor(current_.color, 8);
+                    main_px[i] = (i == head) ? lit : tail;
                 }
                 break;
             }
@@ -464,8 +512,24 @@ void MossLedStrip::RenderFrame() {
 
     if (main_count_ > 0) last_main_color_ = main_px[0];
 
-    WriteStrip(main_strip_, main_count_, main_px);
-    WriteStrip(sub_strip_, sub_count_, sub_px);
+    // 脏帧检测：静止画面（常亮/熄灭/呼吸过零）不必每个周期都重刷 RMT。
+    // led_strip_refresh 是阻塞式 RMT 传输（每颗灯约 30µs），跳过可省 CPU 与总线时间，
+    // 也让 WiFi/音频任务拿到更多时间片；像素一变就正常刷新，观感无差异。
+    const bool main_changed = !out_valid_ ||
+                              !std::equal(main_px.begin(), main_px.begin() + main_count_,
+                                          out_main_.begin());
+    const bool sub_changed  = !out_valid_ ||
+                              !std::equal(sub_px.begin(), sub_px.begin() + sub_count_,
+                                          out_sub_.begin());
+    if (main_changed) {
+        WriteStrip(main_strip_, main_count_, main_px);
+        out_main_ = main_px;
+    }
+    if (sub_changed) {
+        WriteStrip(sub_strip_, sub_count_, sub_px);
+        out_sub_ = sub_px;
+    }
+    out_valid_ = true;
 }
 
 // 把像素数组刷到一条灯链：先乘全局 brightness_，再拆成 r/g/b 逐颗 set_pixel。

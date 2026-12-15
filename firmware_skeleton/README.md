@@ -16,6 +16,7 @@
 | GPIO 引脚映射 | 官方原理图 + V2.1 固件反编译双重验证 | 准确可用 |
 | 步进电机驱动 | 反编译 `FUN_4201d838(5,3,4)` 等还原 | 可运行 |
 | 双灯链 WS2812 灯效 | 反编译 `FUN_4201b418` 红灯等级 + 上游 `Led` 基类 | 可运行 |
+| 天眼 MJPEG 推流 | `SkyEyeStreamServer` + OV2640 JPEG 直出 | 可运行（待真机验证） |
 | 21 个 MCP 工具 | 反编译字符串 + 伪代码还原注册框架 | 17 个专有已注册 + 4 个框架内置，部分回调占位 |
 | MOSS 人格 / 激活码 | 小智云端 / 作者私有 | **不在本地，无法还原** |
 
@@ -37,6 +38,7 @@ firmware_skeleton/
     ├── power_manager.h/.cc          ← ADC1-CH7 电量检测
     ├── camera_ov2640.h/.cc          ← OV2640 摄像头（Camera 基类实现）
     ├── ws2812_led.h/.cc             ← 双灯链灯效状态机（含天眼红灯覆盖层）
+    ├── skyeye_stream.h/.cc          ← ★ 天眼 MJPEG 推流（HTTP :80 + 快照 + 状态）
     ├── admin_server.h/.cc           ← ★ 设备端后台管理（HTTP :8080 + REST + mDNS）
     ├── admin_page.html              ← 管理界面源码（浏览器可直接预览）
     ├── admin_page.h/.cc             ← 由 HTML 自动生成的内嵌页面
@@ -126,7 +128,7 @@ http://<设备IP>:8080         （无 mDNS 时直接用 IP）
 | 页面/接口 | 功能 |
 |-----------|------|
 | `GET /` | 内嵌单页界面：状态仪表盘 / 灯效控制 / 云台姿态 / 天眼 / 重启 |
-| `GET /api/status` | 设备状态、语音检测、电量、IP、电机角度、天眼、红灯等级的 JSON |
+| `GET /api/status` | 设备状态、语音检测、电量、IP、电机角度、天眼、客户端数、推流 URL、红灯等级的 JSON |
 | `POST /api/led` | 灯效切换（off/solid/blink/breath/rainbow/chase/knightrider/pulse） |
 | `POST /api/led/red` | 天眼红灯等级 0/1/2（对应反编译 `FUN_4201b418`） |
 | `POST /api/motor` | 云台旋转（axis/angle/direction/speed） |
@@ -137,7 +139,28 @@ http://<设备IP>:8080         （无 mDNS 时直接用 IP）
 界面源码是 `admin_page.html`（可直接用浏览器打开看效果），改完执行
 `python tools/gen_admin_page.py` 重新生成 `admin_page.h/.cc` 即可编进固件。
 
-### 7. 激活的法律边界
+### 7. 天眼 MJPEG 推流（本次补全）
+
+`skyeye_stream.*` 实现独立视频服务，默认监听 `:80`：
+
+| 地址 | 功能 |
+|------|------|
+| `http://moss-admin.local/` | 简易直播观看页 |
+| `http://moss-admin.local/stream` | `multipart/x-mixed-replace` MJPEG 视频流 |
+| `http://moss-admin.local/snapshot` | 当前 JPEG 快照 |
+| `http://moss-admin.local/status` | 推流状态 JSON |
+
+实现要点：
+
+- OV2640 直出 JPEG，默认约 10fps；
+- `GetJpegFrame()` 复制 JPEG 后立即归还 `camera_fb_t`，避免推流占用 PSRAM；
+- 最多 2 个视频客户端，超出返回 503；
+- MCP、Web 后台和红灯状态共享同一服务单例；
+- 启动成功红灯常亮，停止或启动失败红灯熄灭；
+- 本地 OTA 启动前自动停止天眼；
+- 80 端口被配网服务占用时启动失败，不会出现“状态已运行但无画面”。
+
+### 8. 激活的法律边界
 `mcp_syskey.cc` 只实现"把用户激活码提交服务端校验"的客户端骨架，**不含任何
 challenge 伪造 / HMAC 密钥提取 / 绕过逻辑**。激活码须从作者官方交流群合法获取。
 完整原理见反编译报告第 6 章。
@@ -148,11 +171,10 @@ challenge 伪造 / HMAC 密钥提取 / 绕过逻辑**。激活码须从作者官
 
 搜索代码里的 `骨架占位` 注释即可定位。主要是：
 - `camera_ov2640.cc::Explain()` —— 视觉解释的云端 POST；
-- `mcp_skyeye.cc` —— MJPEG 推流的 HTTP server 实现；
 - `mcp_local_ota.cc` —— OTA 网页托管与固件写入；
 - `mcp_syskey.cc` —— 官方激活服务端交互。
 
-（WS2812 灯效状态机已补全，不再属于占位项。）
+（WS2812 灯效状态机与天眼 MJPEG 推流已补全，不再属于占位项。）
 
 ---
 

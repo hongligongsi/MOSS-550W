@@ -17,6 +17,7 @@
 ## 设备管理
 
 - [Web 管理后台](Web-Admin)
+- [天眼 MJPEG 推流](SkyEye-Streaming)
 - [REST API 参考](REST-API)
 
 ## 项目维护

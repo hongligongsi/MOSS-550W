@@ -1,20 +1,25 @@
 // ============================================================================
 // 文件：mcp_tools/mcp_skyeye.h
-// 模块：天眼工具与共享状态声明
-// 职责：声明 4 个天眼工具的注册函数，以及供 Web 后台共享的 IsSkyEyeRunning()/SetSkyEyeRunning() 公共接口。
-// 依据：反编译 FUN_42020610（MossStreamServer 注册）与 moss-cam.local 字符串。
-// 依赖：mcp_server.h、../ws2812_led.h。
-// 注意：SetSkyEyeRunning 内部联动 setRedBreathLevel(2/0)，不要直接改静态变量，否则灯效与状态会失步。
+// 模块：天眼工具与共享控制接口声明
+// 职责：声明 4 个天眼 MCP 工具，以及供 Web 后台共享的摄像头绑定、启动、停止和状态查询接口。
+// 依据：反编译 FUN_42020610（MossStreamServer 注册）、moss-cam 服务字符串与 setRedBreathLevel 红灯联动。
+// 依赖：../camera_ov2640.h、../skyeye_stream.h。
+// 注意：所有入口必须通过 SetSkyEyeRunning()，不要直接操作 HTTP 服务，否则 MCP、Web 和红灯状态会失步。
 // ============================================================================
 #ifndef MCP_SKYEYE_H
 #define MCP_SKYEYE_H
 
-// 天眼视频 4 个工具注册（对应反编译 FUN_42020610）
-// MJPEG 推流 http://moss-cam.local，启动会占用摄像头
+#include "../camera_ov2640.h"
+
+// 天眼视频 4 个工具注册。
 void RegisterSkyEyeTools();
 
-// 天眼运行状态（MCP 工具与 Web 后台共享，切换时联动红灯 FUN_4201b418）
+// 板级摄像头初始化完成后注入；未注入时启动天眼会失败。
+void SetSkyEyeCamera(Ov2640Camera* camera);
+
+// 共享控制接口：true=启动，false=停止；返回是否成功。
+// 启动成功后天眼红灯=2，停止后天眼红灯=0。
 bool IsSkyEyeRunning();
-void SetSkyEyeRunning(bool running);   // 内部联动 SetRedBreathLevel(2/0)
+bool SetSkyEyeRunning(bool running);
 
 #endif // MCP_SKYEYE_H

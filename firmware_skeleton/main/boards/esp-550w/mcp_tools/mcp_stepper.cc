@@ -37,7 +37,7 @@ void RegisterStepperTools() {
     mcp.AddTool("self.motion.get_both_angles",
         "获取云台当前的水平和垂直角度，返回角度数值",
         PropertyList(),
-        [&motor](const PropertyList&) -> ReturnValue {
+        [&motor](const PropertyList&) -> ToolResult {
             float h, v;
             motor.GetAngles(h, v);
             char buf[64];
@@ -52,7 +52,7 @@ void RegisterStepperTools() {
             Property("angle", kPropertyTypeInteger, 1, 360),
             Property("direction", kPropertyTypeInteger, -1, 1),  // 方向范围 [-1,+1]
         }),
-        [&motor](const PropertyList& p) -> ReturnValue {
+        [&motor](const PropertyList& p) -> ToolResult {
             int angle = p["angle"].value<int>();
             int dir = p["direction"].value<int>() < 0 ? -1 : 1;
             if (motor.IsBusy()) {
@@ -69,7 +69,7 @@ void RegisterStepperTools() {
             Property("angle", kPropertyTypeInteger, 1, 360),
             Property("direction", kPropertyTypeInteger, -1, 1),
         }),
-        [&motor](const PropertyList& p) -> ReturnValue {
+        [&motor](const PropertyList& p) -> ToolResult {
             if (motor.IsBusy()) {
                 return std::string("有电机正忙，请稍后再试");
             }
@@ -86,7 +86,7 @@ void RegisterStepperTools() {
             Property("horizontal_angle", kPropertyTypeInteger, 1, 360),
             Property("vertical_angle", kPropertyTypeInteger, 1, 360),
         }),
-        [&motor](const PropertyList& p) -> ReturnValue {
+        [&motor](const PropertyList& p) -> ToolResult {
             if (motor.IsBusy()) {
                 return std::string("有电机正忙，请稍后再试");
             }
@@ -101,7 +101,7 @@ void RegisterStepperTools() {
     mcp.AddTool("self.motion.save_current_as_reset",
         "将云台当前位置设置为复位基准点",
         PropertyList(),
-        [&motor](const PropertyList&) -> ReturnValue {
+        [&motor](const PropertyList&) -> ToolResult {
             motor.SaveAsReset(StepperMotor::Axis::Both);
             float h, v; motor.GetAngles(h, v);
             char buf[96];
@@ -113,7 +113,7 @@ void RegisterStepperTools() {
     mcp.AddTool("self.motion.save_current_as_wake",
         "将云台当前位置设置为唤醒时的姿态",
         PropertyList(),
-        [&motor](const PropertyList&) -> ReturnValue {
+        [&motor](const PropertyList&) -> ToolResult {
             motor.SaveAsWake(StepperMotor::Axis::Both);
             return std::string("已将当前位置设为唤醒姿态");
         });
@@ -122,7 +122,7 @@ void RegisterStepperTools() {
     mcp.AddTool("self.motion.set_speed_both",
         "设置两个步进电机的转速，范围 0-15 RPM",
         PropertyList({ Property("rpm", kPropertyTypeInteger, 5, 0, 15) }),
-        [&motor](const PropertyList& p) -> ReturnValue {
+        [&motor](const PropertyList& p) -> ToolResult {
             int rpm = p["rpm"].value<int>();
             if (rpm < 0 || rpm > 15) {
                 return std::string("转速无效：必须为0-15RPM");

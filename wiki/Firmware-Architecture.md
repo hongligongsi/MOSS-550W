@@ -150,7 +150,7 @@ JSON-RPC / WebSocket
 
 ## 9. Web 管理模块
 
-`AdminServer` 提供独立 HTTP 服务：
+`SkyEyeStreamServer` 在 `:80` 提供 MJPEG、快照和状态接口，`AdminServer` 在 `:8080` 提供独立管理服务：
 
 ```text
 浏览器

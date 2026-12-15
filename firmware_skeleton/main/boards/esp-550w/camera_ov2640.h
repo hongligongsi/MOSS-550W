@@ -50,9 +50,14 @@ public:
         const std::string& question, const std::string& url,
         const std::string& token) override;
 
-    // MJPEG 单帧抓取（供天眼推流用，返回 JPEG 缓冲区指针与长度）
-    // 返回 false 表示抓帧失败
-    bool GetJpegFrame(const uint8_t** data, size_t* len);
+    // MJPEG 单帧抓取（供天眼推流与快照使用）。
+    // 内部从 esp32-camera 取得 fb，复制 JPEG 到 jpeg 后立即归还 fb，
+    // 调用方无需管理帧缓冲生命周期；返回 false 表示抓帧失败。
+    bool GetJpegFrame(std::string& jpeg);
+
+    // 动态调整 JPEG 质量（1~63，数值越小画质越高、体积越大）。
+    // 推流时用较低质量换取帧率与带宽，识物/快照时恢复高质量。
+    bool SetQuality(int quality);
 
 private:
     i2c_master_bus_handle_t i2c_bus_;

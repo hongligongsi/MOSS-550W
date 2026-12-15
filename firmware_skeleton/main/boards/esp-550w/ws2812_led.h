@@ -33,7 +33,7 @@
 //   子链 GPIO7  × 2 颗（1313 组）
 // ============================================================================
 
-#include "led.h"                 // 框架 Led 基类
+#include "led/led.h"                 // 框架 Led 基类
 
 #include <driver/gpio.h>
 #include <led_strip.h>
@@ -151,6 +151,11 @@ struct Effect {
     int   red_level_     = 0;              // 天眼红灯等级 0/1/2
     uint8_t brightness_  = 255;            // 用户全局亮度 0~255（默认不衰减）
     uint32_t last_main_color_ = 0;         // 上一帧主链首颗颜色，供渐灭起点用
+
+    // ---- 输出帧缓存（脏帧检测：像素未变化时跳过 RMT 刷新，省 CPU 与总线时间）----
+    std::array<uint32_t, MOSS_LED_MAX_PIXELS> out_main_{};
+    std::array<uint32_t, MOSS_LED_MAX_PIXELS> out_sub_{};
+    bool out_valid_ = false;               // false = 还没有成功刷过一帧
     Effect current_{};                     // 当前生效效果
     uint32_t elapsed_ms_ = 0;              // 当前效果已播放时长
 

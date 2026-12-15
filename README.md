@@ -21,7 +21,7 @@
 | OV2640 摄像头 | 基础实现 | 初始化、抓帧、镜像与翻转；视觉解释仍为占位 |
 | 设备端 Web 后台 | 已实现 | `:8080` REST API、状态面板、灯效、云台、天眼开关 |
 | MCP 工具 | 注册框架完成 | 17 个专有工具 + 4 个框架内置工具 |
-| 天眼 MJPEG 推流 | 待补全 | 当前提供状态管理与红灯联动 |
+| 天眼 MJPEG 推流 | 已实现 | `:80` 视频流、快照、状态 JSON、最多 2 个客户端 |
 | 本地 OTA 网页托管 | 待补全 | 工具与二次确认框架已提供 |
 | 激活服务端交互 | 仅客户端骨架 | 不包含 challenge 伪造、密钥提取或授权绕过 |
 | ESP-IDF 完整构建与真机验证 | 待验证 | 需在目标小智主工程和实际硬件上完成 |
@@ -62,9 +62,29 @@ http://moss-admin.local
 http://<设备IP>:8080
 ```
 
-支持设备状态、电量、灯效、云台姿态、天眼开关与重启。接口清单见 [Web 管理后台](wiki/Web-Admin.md)。
+支持设备状态、电量、灯效、云台姿态、天眼开关、实时预览与重启。接口清单见 [Web 管理后台](wiki/Web-Admin.md)。
 
-### 4. MCP 工具框架
+### 4. 天眼 MJPEG 推流
+
+天眼启动后，设备在 `:80` 提供独立视频服务：
+
+```text
+http://moss-admin.local/           # 简易观看页
+http://moss-admin.local/stream     # MJPEG 视频流
+http://moss-admin.local/snapshot   # 当前 JPEG 快照
+http://moss-admin.local/status     # 推流状态 JSON
+```
+
+- OV2640 直出 JPEG，默认约 10fps；
+- 使用 `multipart/x-mixed-replace` 标准 MJPEG 边界帧；
+- 最多允许 2 个视频客户端；
+- 启动成功点亮天眼红灯，停止或启动失败熄灭；
+- Web 后台内嵌实时预览，也可打开独立直播页；
+- 本地 OTA 启动前会自动停止天眼，释放端口和摄像头。
+
+详细说明见 [天眼 MJPEG 推流](wiki/SkyEye-Streaming.md)。
+
+### 5. MCP 工具框架
 
 按小智 `self.<模块>.<功能>` 命名规范注册工具：
 
@@ -138,7 +158,7 @@ python scripts/build.py esp-550w
 |                            |                        |
 |                    MCP 工具注册层（21）              |
 |                            |                        |
-|                 Web 管理后台 :8080                  |
+|              Web 管理后台 :8080 / 天眼 :80          |
 +----------------------------------------------------+
 ```
 
@@ -165,6 +185,7 @@ python scripts/build.py esp-550w
 │   ├── Hardware-and-GPIO.md
 │   ├── Firmware-Architecture.md
 │   ├── Web-Admin.md
+│   ├── SkyEye-Streaming.md
 │   ├── MCP-Tools.md
 │   ├── FAQ.md
 │   └── Roadmap.md
@@ -195,7 +216,7 @@ python scripts/build.py esp-550w
 
 ### 为什么管理后台使用 8080 端口
 
-上游配网服务和原厂本地 OTA 已使用 `:80`。本项目的管理后台使用独立 `:8080`，通过 `moss-admin.local` 访问，避免路由冲突。
+上游配网服务和原厂本地 OTA 已使用 `:80`。本项目的管理后台使用独立 `:8080`，通过 `moss-admin.local` 访问；天眼视频服务在按需启动时使用 `:80`，两者通过端口分离。若 80 端口被配网服务占用，天眼启动会失败而不会进入假运行状态。
 
 ### 为什么没有 MOSS 人格源码
 
@@ -212,6 +233,7 @@ MOSS 的人格、提示词和对话策略配置在小智云端智能体中，不
 | 引脚与外设 | [硬件与 GPIO](wiki/Hardware-and-GPIO.md) |
 | 固件模块如何协作 | [固件架构](wiki/Firmware-Architecture.md) |
 | Web 后台与 API | [Web 管理后台](wiki/Web-Admin.md) |
+| 天眼视频流 | [天眼 MJPEG 推流](wiki/SkyEye-Streaming.md) |
 | 21 个 MCP 工具 | [MCP 工具](wiki/MCP-Tools.md) |
 | 常见问题 | [FAQ](wiki/FAQ.md) |
 | 后续开发计划 | [路线图](wiki/Roadmap.md) |

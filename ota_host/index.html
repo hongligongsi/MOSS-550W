@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MOSS OTA · 本地托管</title>
+<style>
+  :root{--bg:#0a0f1a;--card:#111827;--ink:#e2e8f0;--muted:#94a3b8;--blue:#00c8ff;--green:#00ffaa}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:24px 16px}
+  h1{color:var(--blue);margin:0 0 4px;font-size:22px}
+  .sub{color:var(--muted);font-size:12px;margin-bottom:20px}
+  .card{background:var(--card);border:1px solid rgba(0,200,255,.12);border-radius:14px;padding:18px;margin-bottom:14px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+  .k{color:var(--muted);font-size:11px;letter-spacing:.3px;text-transform:uppercase}
+  .v{font-family:Consolas,"Cascadia Code",monospace;font-size:13px;margin-top:2px;word-break:break-all}
+  .btn{display:inline-block;padding:8px 14px;border-radius:8px;background:var(--blue);color:#0a0f1a;text-decoration:none;font-weight:600;font-size:13px;transition:.15s}
+  .btn:hover{filter:brightness(1.1)}
+  .meta{font-size:11px;color:var(--muted);margin-top:14px;border-top:1px solid rgba(255,255,255,.06);padding-top:10px}
+  code{background:rgba(255,255,255,.06);padding:2px 6px;border-radius:4px}
+</style>
+</head>
+<body>
+<h1>MOSS 550W · 本地 OTA 托管</h1>
+<div class="sub">服务地址：<code>http://<span id="host">待启动</span>:8080</code>　|　端口 8080　|　HTTP 明文</div>
+
+<div id="list"></div>
+<div class="card">
+  <div class="k">版本清单 (JSON)</div>
+  <div class="v"><code>/update.json</code>　|　完整 URL：<code id="meta_url">—</code></div>
+</div>
+
+<div class="meta">
+  <div>小智 OTA 接口参考：<code>POST https://api.tenclass.net/xiaozhi/ota/</code>，本地 HTTP OTA 需自行改固件拉取 URL</div>
+  <div>ESP32 HTTP OTA 示例：<code>ESPhttpUpdate.update("http://你的IP:8080/ESP_550W_xiaozhiAI_bin_V2.1_OTA.bin")</code></div>
+  <div>或 WebUpdate 访问设备端 <code>/upload</code> 路由（固件内嵌官方 OTA 页面）</div>
+</div>
+
+<script>
+fetch('update.json').then(r=>r.json()).then(d=>{
+  const list=document.getElementById('list');
+  const h=location.hostname; document.getElementById('host').textContent=h;
+  document.getElementById('meta_url').textContent='http://'+h+':8080/update.json';
+  d.firmware.forEach(f=>{
+    const size=(f.size/1024/1024).toFixed(2)+' MB';
+    list.insertAdjacentHTML('beforeend',`
+      <div class="card">
+        <div class="row"><b style="font-size:16px">${f.name}</b><span style="color:var(--blue);font-size:12px;padding:2px 8px;border-radius:999px;background:rgba(0,200,255,.15)">v${f.version}</span></div>
+        <div class="row"><a class="btn" href="${f.url}" download>⬇ 下载固件</a><a class="btn" href="update.json" style="background:var(--green)">📋 版本清单</a></div>
+        <div class="k">文件大小</div><div class="v">${f.size} 字节　(${size})</div>
+        <div class="k">MD5</div><div class="v">${f.md5}</div>
+        <div class="k">SHA256</div><div class="v">${f.sha256}</div>
+        <div class="k">描述</div><div class="v" style="font-family:inherit">${f.description||'-'}</div>
+      </div>`);
+  });
+}).catch(e=>document.getElementById('list').innerHTML='<div class="card" style="color:#ff7777">加载失败：'+e.message+'</div>');
+</script>
+</body>
+</html>

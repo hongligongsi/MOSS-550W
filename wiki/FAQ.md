@@ -86,6 +86,17 @@ list(APPEND SOURCES ${MCP_TOOL_SOURCES})
 
 检查灯珠数量配置和颜色顺序。
 
+### `/stream` 返回 503
+
+常见原因：
+
+- 天眼尚未启动；
+- 已有 2 个视频客户端；
+- 摄像头不可用；
+- 80 端口被配网服务占用。
+
+访问 `http://moss-admin.local/status` 查看推流状态，或关闭后台预览释放客户端名额。
+
 ### 天眼红灯不灭
 
 检查天眼状态是否停止，以及 `SetRedBreathLevel(0)` 是否执行。
@@ -128,6 +139,10 @@ list(APPEND SOURCES ${MCP_TOOL_SOURCES})
 增加软件滤波，检查供电稳定性和 ADC 参考电压。
 
 ## Web 后台
+
+### 天眼有状态但没有画面
+
+检查 `/status` 是否为 `running:true`，串口是否出现 `capture failed`，以及 OV2640 排线、供电和 SCCB 是否正常。80 端口被占用时服务不会启动。
 
 ### `moss-admin.local` 打不开
 

@@ -64,6 +64,8 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   .seg{display:flex;gap:6px}
   .seg button{flex:1;padding:8px 4px;font-size:12px}
   .tip{font-size:11px;color:var(--muted);margin-top:10px;line-height:1.55}
+  .preview{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px;background:#000;margin-bottom:10px}
+  .preview.hidden{display:none}
   #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);
     background:rgba(29,29,31,.92);color:#fff;padding:11px 20px;border-radius:999px;
     font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:99;backdrop-filter:blur(10px)}
@@ -158,7 +160,12 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
       <div class="row">
         <button class="wide" id="skyBtn">开启天眼</button>
       </div>
-      <div class="tip" id="skyTip">推流地址：http://moss-cam.local</div>
+      <img id="skyPreview" class="preview hidden" alt="天眼实时画面">
+      <div class="row">
+        <button class="wide" id="openStreamBtn">打开直播页</button>
+        <button class="wide" id="snapshotBtn">保存快照</button>
+      </div>
+      <div class="tip" id="skyTip">推流地址：http://moss-admin.local/stream</div>
       <label>系统</label>
       <div class="row">
         <button class="danger wide" id="rebootBtn">重启设备</button>
@@ -183,7 +190,7 @@ async function api(path, body){
   try{
     const opt = body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {};
     const r = await fetch(path,opt); const j = await r.json();
-    if(!j.ok){ toast('失败：'+(j.message||'未知错误')); return null; }
+    if(j.ok===false){ toast('失败：'+(j.message||'未知错误')); return null; }
     return j;
   }catch(e){ toast('连接失败'); $('connBadge').textContent='离线'; $('connBadge').classList.add('off'); return null; }
 }
@@ -209,9 +216,21 @@ async function poll(){
   $('angH').textContent=(m.horizontal??0).toFixed(1)+'°';
   $('angV').textContent=(m.vertical??0).toFixed(1)+'°';
   if(s.skyeye!==undefined){
-    $('skyBtn').textContent=s.skyeye?'关闭天眼':'开启天眼';
-    $('skyBtn').classList.toggle('on',!!s.skyeye);
-    $('skyTip').textContent=s.skyeye?'推流中：http://moss-cam.local':'推流地址：http://moss-cam.local';
+    const running=!!s.skyeye, preview=$('skyPreview');
+    $('skyBtn').textContent=running?'关闭天眼':'开启天眼';
+    $('skyBtn').classList.toggle('on',running);
+    const streamUrl=s.skyeye_url||('http://'+s.ip+'/stream');
+    const viewerUrl=streamUrl.replace(/\/stream$/,'/');
+    const snapshotUrl=streamUrl.replace(/\/stream$/,'/snapshot');
+    $('skyTip').textContent=(running?'推流中：':'推流地址：')+streamUrl+
+      ' · 客户端 '+(s.skyeye_clients??0);
+    preview.classList.toggle('hidden',!running);
+    if(running && preview.src!==streamUrl) preview.src=streamUrl;
+    if(!running && preview.hasAttribute('src')) preview.removeAttribute('src');
+    $('openStreamBtn').disabled=!running;
+    $('snapshotBtn').disabled=!running;
+    $('openStreamBtn').onclick=()=>window.open(viewerUrl,'_blank','noopener');
+    $('snapshotBtn').onclick=()=>window.open(snapshotUrl,'_blank','noopener');
   }
   red=s.led?.red_breath_level??0; setSeg('redBtns','data-r',red); $('redVal').textContent=red;
 }

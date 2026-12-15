@@ -14,6 +14,7 @@
 #include "stepper_motor.h"
 #include "ws2812_led.h"
 #include "mcp_tools/mcp_skyeye.h"
+#include "skyeye_stream.h"
 
 #include <esp_log.h>
 #include <esp_err.h>
@@ -170,6 +171,10 @@ esp_err_t HandleStatus(httpd_req_t* req) {
     cJSON_AddItemToObject(root, "led", led);
 
     cJSON_AddBoolToObject(root, "skyeye", IsSkyEyeRunning());
+    auto& skyeye = SkyEyeStreamServer::GetInstance();
+    cJSON_AddNumberToObject(root, "skyeye_clients", skyeye.GetClientCount());
+    std::string skyeye_url = skyeye.GetAccessUrl() + "stream";
+    cJSON_AddStringToObject(root, "skyeye_url", skyeye_url.c_str());
 
     return SendJson(req, root);
 }
@@ -275,8 +280,11 @@ esp_err_t HandleSkyEye(httpd_req_t* req) {
     cJSON* body = ReadJsonBody(req);
     if (body == nullptr) return SendError(req, "invalid JSON");
     bool start = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "start"));
-    SetSkyEyeRunning(start);   // 内部联动 SetRedBreathLevel(2/0)
     cJSON_Delete(body);
+
+    if (!SetSkyEyeRunning(start)) {
+        return SendError(req, "skyeye start failed: camera unavailable or port 80 busy");
+    }
     return SendJson(req, MakeOk(start ? "skyeye started" : "skyeye stopped"));
 }
 

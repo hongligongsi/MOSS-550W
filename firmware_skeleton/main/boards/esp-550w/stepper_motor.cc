@@ -1,32 +1,52 @@
 // ============================================================================
 // 文件：stepper_motor.cc
 // 模块：74HC595 双轴步进电机驱动实现
-// 职责：通过 3 根 GPIO 串行驱动 74HC595 扩展出 8 相信号，控制两颗 24BYJ48；实现旋转、停止、转速、角度记忆（NVS）、复位/唤醒基准点保存。
-// 依据：反编译 FUN_4201d838 / FUN_4201d958 / FUN_4201d8a0(锁存) / FUN_4201dbe8(stopMotor) / FUN_4201b2e9(rotateAngle)；日志串 "HC595 singleton created (gpio=%d,%d,%d)"、"NVS数据不存在，初始化当前角度为0"、"Failed to save new motor state"。
-// 依赖：config.h、nvs_flash.h/nvs.h、freertos/task.h、esp_timer.h。
-// 注意：本骨架用 vTaskDelay 同步发拍以便阅读；真机应改用 esp_timer 异步驱动（OnStepTimer 已预留），否则长时间旋转会阻塞 MCP 回调线程。
+// 职责：通过 3 根 GPIO 串行驱动 74HC595 扩展出 8 相信号，控制两颗 24BYJ48；
+//       实现旋转、停止、转速、角度记忆（NVS）、复位/唤醒基准点保存。
+// 依据：反编译 FUN_4201d838 / FUN_4201d958 / FUN_4201d8a0(锁存) /
+//       FUN_4201dbe8(stopMotor) / FUN_4201b2e9(rotateAngle)；
+//       日志 "HC595 singleton created (gpio=%d,%d,%d)"、
+//       "NVS数据不存在，初始化当前角度为0"、"Failed to save new motor state"。
+// 依赖：config.h、nvs_flash.h/nvs.h、esp_timer.h、driver/gpio.h。
+// 注意：旋转已改为 esp_timer 异步驱动（每拍约 200~1500us 可调），
+//       MCP/Web 后台调用 RotateAxis 立即返回"已启动"，实际旋转在后台执行；
+//       长时间旋转不再阻塞 MCP 回调线程（原骨架 vTaskDelay 同步循环已移除）。
 // ============================================================================
 #include "stepper_motor.h"
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <nvs_flash.h>
 #include <nvs.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 
 #define TAG "StepperMotor"
 
-// 四相八拍相序（对应 PHASE_SEQUENCE 定义；头文件里给出声明，这里补齐定义）
+// 四相八拍相序（头文件声明，这里给出 constexpr 定义）
 constexpr uint8_t StepperMotor::PHASE_SEQUENCE[8];
 
 // 单例（对应反编译 DAT_420022c4）
 static StepperMotor* g_stepper_instance = nullptr;
+
+// ---------------------------------------------------------------------------
+// Per-axis 运行时上下文（esp_timer 回调里访问）
+// 头文件里没有暴露这些字段 —— 这里在 .cc 内用匿名 struct 隔离。
+// 每个轴一个（[0]=水平 [1]=垂直）。
+// ---------------------------------------------------------------------------
+namespace {
+struct StepCtx {
+    int remaining_steps = 0;   // 剩余要发的拍数
+    int phase_idx = 0;         // 当前在 8 拍相序表中的索引
+    int direction = 1;         // 正或负（决定相序表正读还是反读）
+    int total_steps = 0;       // 本次旋转总步数（用于日志）
+    bool save_on_done = true;  // 完成时是否落盘 NVS
+} g_step_ctx[2];
+}
 
 // ============================================================================
 // 构造函数 —— 对应反编译 FUN_4201d838 + FUN_4201d958
 // ============================================================================
 StepperMotor::StepperMotor(gpio_num_t ds, gpio_num_t shcp, gpio_num_t stcp)
     : pin_ds_(ds), pin_shcp_(shcp), pin_stcp_(stcp) {
-    // 配置 3 根 GPIO 为输出
+    // 配置 3 根 GPIO 为输出（HC595: DS / SHCP / STCP）
     gpio_config_t io_conf = {
         .pin_bit_mask = (1ULL << pin_ds_) | (1ULL << pin_shcp_) | (1ULL << pin_stcp_),
         .mode = GPIO_MODE_OUTPUT,
@@ -39,12 +59,31 @@ StepperMotor::StepperMotor(gpio_num_t ds, gpio_num_t shcp, gpio_num_t stcp)
     // 反编译日志："HC595 singleton created (gpio=%d,%d,%d)"
     ESP_LOGI(TAG, "HC595 singleton created (gpio=%d,%d,%d)", ds, shcp, stcp);
 
+    // 创建 esp_timer（但不启动）。periodic 类型，后续由 RotateAxis 按需 start。
+    // 两个轴各一个；name 加 "H"/"V" 方便 xtensa-time-dbg 查看。
+    esp_timer_create_args_t tcfg_h = {
+        .callback = OnStepTimer,
+        .arg = reinterpret_cast<void*>(0),  // axis = 0 (Horizontal)
+        .dispatch_method = ESP_TIMER_TASK,   // 让定时器在专用任务上下文回调，避免回调里做太多事阻塞硬中断
+        .name = "step_H",
+        .skip_unhandled_events = true,
+    };
+    esp_timer_create(&tcfg_h, &step_timer_[0]);
+
+    esp_timer_create_args_t tcfg_v = {
+        .callback = OnStepTimer,
+        .arg = reinterpret_cast<void*>(1),  // axis = 1 (Vertical)
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "step_V",
+        .skip_unhandled_events = true,
+    };
+    esp_timer_create(&tcfg_v, &step_timer_[1]);
+
     LoadFromNvs();
 }
 
 StepperMotor& StepperMotor::GetInstance() {
     if (g_stepper_instance == nullptr) {
-        // 构造函数即完成 HC595 单例检查（FUN_4201d838）
         g_stepper_instance = new StepperMotor();
     }
     return *g_stepper_instance;
@@ -52,16 +91,12 @@ StepperMotor& StepperMotor::GetInstance() {
 
 // ============================================================================
 // HC595 串行移位 —— 8 位数据，MSB 先出
-// 对应 stopMotor 里的 gpio_set_level 循环 + FUN_4201d8a0 锁存
-// ============================================================================
-// ---------------------------------------------------------------------------
-// HC595 串行移位：8 位数据，MSB(D7) 先出
 // 时序：SHCP 拉低 → DS 置位 → SHCP 拉高（上升沿把 DS 移入移位寄存器），
 //       循环 8 次后 STCP 产生一个上升沿，把 8 位并行锁存到输出引脚。
 // 为什么 MSB 先出：PHASE_SEQUENCE 的相位字节按 Q7..Q0 排列，先送高位
 //       才能让第一个到达的位最终落在 Q7（两颗电机各占 4 相，共 8 相）。
 // 对应反编译 stopMotor 里的 gpio_set_level 循环 + FUN_4201d8a0 锁存。
-// ---------------------------------------------------------------------------
+// ============================================================================
 void StepperMotor::ShiftOut(uint8_t data) {
     for (int i = 7; i >= 0; --i) {
         gpio_set_level(pin_shcp_, 0);
@@ -73,8 +108,59 @@ void StepperMotor::ShiftOut(uint8_t data) {
 }
 
 // ============================================================================
+// esp_timer 回调：每拍发一次 ShiftOut，步数到 0 时停止
+// ---------------------------------------------------------------------------
+// dispatch_method = ESP_TIMER_TASK → 运行在定时器专属任务（非硬中断），
+// 里面可以安全调用 ShiftOut（GPIO 操作，< 100ns）、打印日志等。
+// 每拍：发相序 → 更新拍索引 → 减剩余步数 → 到 0 停 timer + 更新角度 + NVS
+// ============================================================================
+void StepperMotor::OnStepTimer(void* arg) {
+    int axis = reinterpret_cast<uintptr_t>(arg);
+    auto& ctx = g_step_ctx[axis];
+    auto& self = GetInstance();
+
+    if (!self.running_[axis] || ctx.remaining_steps <= 0) {
+        // 保险：可能 StopMotor 在 timer 触发间隙里清了标志
+        if (self.step_timer_[axis]) esp_timer_stop(self.step_timer_[axis]);
+        return;
+    }
+
+    // 1. 发一拍（按方向决定相序表正向还是反向）
+    uint8_t phase = self.PHASE_SEQUENCE[
+        ctx.direction > 0 ? (ctx.phase_idx % 8)
+                         : ((8 - (ctx.phase_idx % 8)) % 8)];
+
+    // 两颗电机各占 HC595 的 4 相：水平轴走 Q3..Q0（低 4 位），垂直轴走 Q7..Q4（高 4 位）
+    // 另一轴当前没在转，高/低位保持 0 → 每拍只给一轴通电
+    uint8_t out = 0;
+    if (axis == 0) out = phase & 0x0F;
+    else           out = phase << 4;
+    self.ShiftOut(out);
+
+    // 2. 更新拍索引 + 剩余步数
+    ctx.phase_idx++;
+    ctx.remaining_steps--;
+
+    if (ctx.remaining_steps <= 0) {
+        // 3. 完成：停止 timer，更新角度，落盘
+        if (self.step_timer_[axis]) esp_timer_stop(self.step_timer_[axis]);
+        self.running_[axis] = false;
+
+        // 角度换算：steps / 4096 * 360 度（24BYJ48 每圈 4096 拍）
+        float delta = static_cast<float>(ctx.total_steps) * 360.0f / 4096.0f;
+        delta *= ctx.direction;
+        self.current_angle_[axis] += delta;
+
+        if (ctx.save_on_done) self.SaveToNvs();
+        ESP_LOGI(TAG, "Motor axis %d done: angle=%.1f", axis, self.current_angle_[axis]);
+
+        // 4. 若双轴都完成，清 busy 标志（由 RotateAxis 或外部轮询 IsBusy 查询）
+    }
+}
+
+// ============================================================================
 // 停止电机 —— 对应反编译 FUN_4201dbe8
-// 原伪代码逻辑：清运行标志 -> esp_timer_stop -> 4 相逐相清零 -> 锁存 -> NVS 保存
+// 反编译伪代码：清运行标志 → esp_timer_stop → 4 相逐相清零 → 锁存 → NVS 保存
 // ============================================================================
 void StepperMotor::StopMotor(Axis axis) {
     int idx = (axis == Axis::Vertical) ? 1 : 0;
@@ -86,9 +172,12 @@ void StepperMotor::StopMotor(Axis axis) {
         if (step_timer_[a] != nullptr) {
             esp_timer_stop(step_timer_[a]);
         }
+        // 重置上下文
+        g_step_ctx[a].remaining_steps = 0;
+        g_step_ctx[a].phase_idx = 0;
     }
 
-    // 4 相逐相清零（原伪代码 do-while 循环 4 次 gpio_set_level(...,0)）
+    // 4 相逐相清零（反编译 do-while 循环 4 次 gpio_set_level(...,0)）
     ShiftOut(0x00);
     ESP_LOGI(TAG, "Motor stopped, 当前角度 H=%.1f V=%.1f",
              current_angle_[0], current_angle_[1]);
@@ -98,19 +187,13 @@ void StepperMotor::StopMotor(Axis axis) {
 
 // ============================================================================
 // 旋转指定角度 —— 对应反编译 FUN_4201b2e9 rotateAngle
-// 实际项目用 esp_timer 产生步进脉冲；这里给出骨架流程：
-// 计算步数 -> 按相序表逐拍 ShiftOut -> 更新角度 -> NVS
+// ---------------------------------------------------------------------------
+// 异步版本：启动 esp_timer，立即返回 true；实际旋转在后台执行。
+// 调用方检查 IsBusy() 判断是否还在转。
+// 步数换算：24BYJ48 每圈 4096 拍，故 steps = angle * 4096 / 360
+// 拍间隔：interval_us = 60s / (rpm * 4096) = 14642 / rpm 微秒（近似）
+//   例：rpm=5 → ≈2928us/拍 ≈ 341 拍/秒 ≈ 41 度/秒 输出轴速度 ✓
 // ============================================================================
-// ---------------------------------------------------------------------------
-// 旋转指定角度（对应反编译 FUN_4201b2e9 rotateAngle）
-// 参数：axis      Horizontal=0 / Vertical=1 / Both=2
-//       angle     1~360 度，越界返回 false 并打 "角度无效：必须为 1-360"
-//       direction 正/负决定相序表正读或反读（正向 = 八拍 0→7，反向 = 7→0）
-// 返回：true 完成；false 表示角度/转速非法或电机忙
-// 步骤：合法性检查 → 计算步数 → 逐拍 ShiftOut → 更新角度 → NVS 落盘
-// 步数换算：24BYJ48 减速比 1:64，八拍驱动下每转 4096 拍，
-//           故 steps = angle * 4096 / 360。
-// ---------------------------------------------------------------------------
 bool StepperMotor::RotateAxis(Axis axis, int angle, int direction) {
     if (angle < 1 || angle > 360) {
         ESP_LOGE(TAG, "角度无效：必须为 1-360");
@@ -125,30 +208,52 @@ bool StepperMotor::RotateAxis(Axis axis, int angle, int direction) {
         return false;
     }
 
+    // 拍间隔（esp_timer periodic，单位 us）
+    // rpm_ 已经由 SetSpeed 钳位过（0→1），这里直接用
+    uint32_t interval_us = 60000000UL / (static_cast<uint32_t>(rpm_) * 4096UL);
+    if (interval_us < 100) interval_us = 100;  // 下限保护：间隔过小 timer 负载过高
+    if (interval_us > 100000) interval_us = 100000;  // 上限保护
+
     int count = (axis == Axis::Both) ? 2 : 1;
+    bool all_started = true;
     for (int i = 0; i < count; ++i) {
         int a = (axis == Axis::Both) ? i : ((axis == Axis::Vertical) ? 1 : 0);
-        running_[a] = true;
 
-        // 24BYJ48 减速比约 1:64，步距角 5.625/64 度（八拍）
-        // 每转一圈需要 4096 拍，这里按角度换算
+        // 24BYJ48 减速比 1:64，每圈 4096 拍
         int steps = static_cast<int>(angle * 4096.0f / 360.0f);
-        ESP_LOGI(TAG, "Rotate axis=%d angle=%d dir=%d steps=%d", a, angle, direction, steps);
+        if (steps <= 0) continue;
 
-        for (int s = 0; s < steps; ++s) {
-            uint8_t phase = PHASE_SEQUENCE[
-                direction > 0 ? (s % 8) : ((8 - (s % 8)) % 8)];
-            ShiftOut(phase);
-            // 延迟由 rpm 决定：每拍间隔 = 60s / (rpm * 4096)
-            vTaskDelay(pdMS_TO_TICKS(1000 / (rpm_ * 64)) + 1);
+        // 填 per-axis 上下文
+        auto& ctx = g_step_ctx[a];
+        ctx.remaining_steps = steps;
+        ctx.total_steps = steps;
+        ctx.direction = direction;
+        ctx.phase_idx = 0;
+        ctx.save_on_done = true;
+
+        running_[a] = true;
+        ESP_LOGI(TAG, "Start step motor: axis=%d angle=%d dir=%d steps=%d interval=%uus rpm=%u",
+                 a, angle, direction, steps, interval_us, rpm_);
+
+        // 启动 periodic timer（立即触发第一拍）
+        if (step_timer_[a] != nullptr) {
+            esp_err_t rc = esp_timer_start_periodic(step_timer_[a], interval_us);
+            if (rc != ESP_OK) {
+                ESP_LOGE(TAG, "esp_timer_start_periodic failed: 0x%x, axis=%d", rc, a);
+                running_[a] = false;
+                ctx.remaining_steps = 0;
+                all_started = false;
+                break;
+            }
         }
-
-        current_angle_[a] += direction * angle;
-        running_[a] = false;
     }
 
-    SaveToNvs();
-    return true;
+    if (!all_started) {
+        // 已启动的轴先停掉，避免半启动状态
+        StopMotor(axis);
+        return false;
+    }
+    return true;  // 异步启动成功，实际旋转由 timer 在后台完成
 }
 
 // ============================================================================
@@ -168,8 +273,8 @@ void StepperMotor::LoadFromNvs() {
     if (nvs_open("moss_motor", NVS_READONLY, &handle) == ESP_OK) {
         size_t len = sizeof(current_angle_);
         nvs_get_blob(handle, "angles", current_angle_, &len);
-        nvs_get_blob(handle, "reset_base", reset_base_, nullptr);
-        nvs_get_blob(handle, "wake_angle", wake_angle_, nullptr);
+        len = sizeof(reset_base_); nvs_get_blob(handle, "reset_base", reset_base_, &len);
+        len = sizeof(wake_angle_); nvs_get_blob(handle, "wake_angle", wake_angle_, &len);
         nvs_get_u8(handle, "rpm", &rpm_);
         nvs_close(handle);
         ESP_LOGI(TAG, "NVS loaded: angles H=%.1f V=%.1f",
@@ -194,10 +299,11 @@ void StepperMotor::SaveToNvs() {
     }
 }
 
-// 其余方法（SetSpeed/GetAngles/SaveAsReset/SaveAsWake/OnStepTimer）
-// 为骨架占位，实现模式与上面一致，可按反编译报告补全。
+// ============================================================================
+// 辅助方法
 // rpm=0 视为 1：原厂日志允许 "0-15RPM"，但 0 会让拍间隔除零，
 // 故内部钳位到最低有效转速 1，与 MCP 工具的 0~15 描述保持兼容。
+// ============================================================================
 bool StepperMotor::SetSpeed(uint8_t rpm) {
     if (rpm > 15) return false;   // "转速无效：必须为0-15RPM"
     rpm_ = (rpm == 0) ? 1 : rpm;
@@ -227,11 +333,11 @@ void StepperMotor::SaveAsWake(Axis axis) {
     SaveToNvs();
 }
 
-void StepperMotor::OnStepTimer(void* arg) {
-    // 预留：由 esp_timer 异步驱动步进，避免阻塞 MCP 回调
-    (void)arg;
-}
-
 StepperMotor::~StepperMotor() {
     StopMotor(Axis::Both);
+    // 销毁 esp_timer（反编译 stopMotor 不做此步，因为固件常驻不退出；
+    // 但 C++ 析构安全起见显式 delete）
+    for (auto& h : step_timer_) {
+        if (h != nullptr) { esp_timer_delete(h); h = nullptr; }
+    }
 }

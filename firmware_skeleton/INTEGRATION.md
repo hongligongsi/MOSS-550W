@@ -27,7 +27,8 @@ cp -r firmware_skeleton/main/boards/esp-550w  <xiaozhi-esp32>/main/boards/
 
 结果应得到 `<xiaozhi-esp32>/main/boards/esp-550w/`，内含 `config.h`、`config.json`、
 `esp_550w_board.h/.cc`、`stepper_motor.*`、`power_manager.*`、`camera_ov2640.*`、
-`ws2812_led.*`（双灯链灯效状态机）、`mcp_tools/`（5 组工具文件）。
+`ws2812_led.*`（双灯链灯效状态机）、`skyeye_stream.*`（天眼 MJPEG 推流）、
+`admin_server.*`、`admin_page.*`、`mcp_tools/`（5 组工具文件）。
 
 ---
 
@@ -68,7 +69,8 @@ if(CONFIG_BOARD_TYPE_ESP_550W)
 endif()
 ```
 
-`ws2812_led.cc`、`admin_server.cc`、`admin_page.cc` 都在板型根目录，会被单层 GLOB 自动收集，无需额外配置。
+`ws2812_led.cc`、`skyeye_stream.cc`、`admin_server.cc`、`admin_page.cc` 都在板型根目录，会被单层 GLOB 自动收集，无需额外配置。
+天眼推流默认使用 80 端口；若小智配网 portal 已占用该端口，天眼启动会返回错误，Web 与 MCP 均不会上报为运行中。
 （`admin_page.cc` 由 `python tools/gen_admin_page.py` 从 `admin_page.html` 生成，改界面后记得重跑。）
 
 ---
@@ -135,8 +137,9 @@ idf.py build flash monitor
 |--------|------------------------|
 | Board 基类全部纯虚接口 | MOSS 人设提示词（云端下发） |
 | I2C/OLED/摄像头/音频/电量初始化 | 激活 HMAC 服务端校验（不提供绕过） |
-| 74HC595 步进电机驱动（可运行） | 天眼 MJPEG 推流完整实现（状态占位） |
+| 74HC595 步进电机驱动（可运行） | 视觉解释云端 POST |
 | **双灯链 WS2812 灯效状态机（可运行）** | 本地 OTA 网页托管（状态占位） |
+| **天眼 MJPEG 推流、快照、状态接口（可运行）** | — |
 | 21 个 MCP 工具注册框架 | MOSS 人设相关云端交互 |
 | NVS 角度记忆 | — |
 

@@ -100,7 +100,10 @@ void Esp550wBoard::InitializeCamera() {
     camera_ = new Ov2640Camera(i2c_bus_);
     if (camera_ == nullptr) {
         ESP_LOGE(TAG, "Camera init failed");
+        return;
     }
+    // 天眼 MCP 与 Web 后台共享同一摄像头实例，避免两个入口分别初始化 esp32-camera。
+    SetSkyEyeCamera(static_cast<Ov2640Camera*>(camera_));
 }
 
 // ============================================================================

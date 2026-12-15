@@ -41,7 +41,9 @@ Web 管理后台监听 `:8080`，所有控制接口使用 POST 和 JSON。
     "horizontal": 90,
     "vertical": 45
   },
-  "skyeye_running": false,
+  "skyeye": false,
+  "skyeye_clients": 0,
+  "skyeye_url": "http://192.168.1.100/stream",
   "red_level": 0
 }
 ```
@@ -127,7 +129,7 @@ pulse
 }
 ```
 
-启动时天眼红灯设置为常亮，停止时渐灭。
+启动时天眼红灯设置为常亮，停止时渐灭。启动失败（摄像头不可用或 80 端口被占用）返回 `ok:false`，不会进入运行状态。
 
 ## POST /api/reboot
 

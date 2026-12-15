@@ -80,7 +80,7 @@ esp32-camera:
 espressif/led_strip: "^2.5.1"
 ```
 
-Web 后台使用 ESP-IDF 自带的：
+天眼推流和 Web 后台都使用 ESP-IDF 自带的：
 
 - `esp_http_server`
 - `mdns`
@@ -116,6 +116,8 @@ idf.py build
 - 是否包含 `mcp_tools/*.cc`；
 - 是否存在未解析符号；
 - 是否存在 GPIO 或 I2S 外设冲突。
+
+天眼服务默认监听 80 端口。如果小智配网 portal 已占用该端口，天眼启动会失败；请在已连接 WiFi 的正常工作状态下启动天眼。
 
 ## 6. 烧录
 

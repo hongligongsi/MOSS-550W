@@ -27,6 +27,7 @@
 #include <driver/gpio.h>
 #include <esp_timer.h>
 #include <cstdint>
+#include "config.h"
 
 class StepperMotor {
 public:

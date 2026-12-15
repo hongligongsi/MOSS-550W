@@ -96,7 +96,8 @@
 #define CAM_PIN_SCCB_SDA          ESP550W_I2C_SDA_PIN
 #define CAM_PIN_SCCB_SCL          ESP550W_I2C_SCL_PIN
 #define CAM_XCLK_FREQ_HZ          20000000
-#define CAM_JPEG_QUALITY          12            // 1-63, 越小质量越高
+#define CAM_JPEG_QUALITY          12            // 1-63, 越小质量越高（识物/快照基准质量）
+#define CAM_JPEG_QUALITY_STREAM   16            // 天眼推流用质量：降带宽、提帧率，VGA 下肉眼几乎无差
 
 // ---------- 按键 ----------
 // 注意：BOOT 按键在原理图未明确标注，GPIO0 是 ESP32-S3 常见 strapping 脚，

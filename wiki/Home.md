@@ -30,7 +30,8 @@
 3. [硬件与 GPIO](Hardware-and-GPIO)
 4. [固件架构](Firmware-Architecture)
 5. [Web 管理后台](Web-Admin)
-6. [MCP 工具](MCP-Tools)
+6. [天眼 MJPEG 推流](SkyEye-Streaming)
+7. [MCP 工具](MCP-Tools)
 
 ## 系统分层
 
@@ -59,7 +60,7 @@
 | Web 后台 | 完成 |
 | MCP 工具注册 | 完成 |
 | 摄像头视觉解释 | 占位 |
-| 天眼 MJPEG 推流 | 占位 |
+| 天眼 MJPEG 推流 | 完成，待真机验证 |
 | 本地 OTA 网页托管 | 占位 |
 | 激活服务端交互 | 客户端骨架 |
 | 完整 ESP-IDF 构建与真机验证 | 待验证 |

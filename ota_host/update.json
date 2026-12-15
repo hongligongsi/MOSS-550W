@@ -1,0 +1,17 @@
+{
+  "firmware": [
+    {
+      "name": "MOSS 550W xiaozhiAI",
+      "version": "2.1",
+      "url": "/ESP_550W_xiaozhiAI_bin_V2.1_OTA.bin",
+      "md5": "6070d7fba9bdd91ba838bc4aec5b9388",
+      "sha256": "6ff5f87ed7b72f0eaba47e35bbb82b442a242c81bc53f2a2810cd58476e923b0",
+      "size": 2866656,
+      "board": "esp-550w",
+      "type": "app",
+      "description": "小智AI 550W 复刻专用 V2.1 版本 OTA 固件，用于本地 HTTP OTA 升级"
+    }
+  ],
+  "server": "local",
+  "timestamp": 1734120000
+}
