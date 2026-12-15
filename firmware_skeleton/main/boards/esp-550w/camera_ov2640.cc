@@ -18,8 +18,8 @@
 
 // V2.1 互斥修复：extern 声明 mcp_skyeye.cc 里的两个自由函数，
 // 避免 #include "mcp_skyeye.h" 造成 camera → skyeye_stream → Ov2640Camera 的循环依赖。
-extern "C" bool IsSkyEyeRunning();
-extern "C" bool SetSkyEyeRunning(bool running);
+extern bool IsSkyEyeRunning();
+extern bool SetSkyEyeRunning(bool running);
 
 #define TAG "Ov2640Camera"
 
@@ -39,7 +39,7 @@ static std::string ToBase64(const uint8_t* data, size_t len) {
     size_t written = 0;
     int rc = mbedtls_base64_encode(
         reinterpret_cast<unsigned char*>(out.data()), out.size(),
-        &written, data, len, 0);
+        &written, data, len);
     if (rc != 0 || written == 0) return {};
     out.resize(written);
     return out;
@@ -49,9 +49,7 @@ static std::string ToBase64(const uint8_t* data, size_t len) {
 // esp_http_client 事件回调（只收最终响应 body）
 // ---------------------------------------------------------------------------
 static esp_err_t HttpOnData(esp_http_client_event_t* evt) {
-    if (evt->event_id == HTTP_EVENT_ON_DATA &&
-        evt->data_len > 0 &&
-        !evt->chunked) {
+    if (evt->event_id == HTTP_EVENT_ON_DATA && evt->data_len > 0) {
         auto* buf = reinterpret_cast<std::string*>(evt->user_data);
         buf->append(static_cast<const char*>(evt->data), evt->data_len);
     }
@@ -281,7 +279,7 @@ Ov2640Camera::Explain(const std::string& question,
         ESP_LOGE(TAG, "http open failed: 0x%x", rc);
         free(json_txt);
         esp_http_client_cleanup(client);
-        return std::unexpected(std::string("网络连接失败 (0x") + std::to_string(rc) + ")"));
+        return std::unexpected(std::string("网络连接失败 (0x") + std::to_string(rc) + ")");
     }
 
     int w = esp_http_client_write(client, json_txt, strlen(json_txt));

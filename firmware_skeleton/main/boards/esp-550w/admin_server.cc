@@ -21,7 +21,12 @@
 #include <esp_http_server.h>
 #include <esp_netif.h>
 #include <esp_system.h>
+// ESP-IDF v6 已移除独立 mdns 组件（仅剩 lwIP 内置 mdns，API 不兼容）。
+// 默认不启用 mDNS，管理后台通过设备 IP 访问；若你的环境仍有旧 mdns 组件，
+// 可在 sdkconfig 或编译选项定义 CONFIG_ESP_550W_HAS_LEGACY_MDNS=1 重新启用。
+#if defined(CONFIG_ESP_550W_HAS_LEGACY_MDNS)
 #include <mdns.h>
+#endif
 #include <cJSON.h>
 
 #include <cstring>
@@ -304,14 +309,14 @@ esp_err_t HandleReboot(httpd_req_t* req) {
 // ---- URI 注册表 ----
 // 只给前 4 个字段（不同 IDF 版本该结构体尾部字段数不同，剩余自动零初始化）
 httpd_uri_t kUris[] = {
-    { "/",               HTTPD_GET,  HandleRoot,      nullptr },
-    { "/api/status",     HTTPD_GET,  HandleStatus,    nullptr },
-    { "/api/led",        HTTPD_POST, HandleLed,       nullptr },
-    { "/api/led/red",    HTTPD_POST, HandleLedRed,    nullptr },
-    { "/api/motor",      HTTPD_POST, HandleMotor,     nullptr },
-    { "/api/motor/stop", HTTPD_POST, HandleMotorStop, nullptr },
-    { "/api/skyeye",     HTTPD_POST, HandleSkyEye,    nullptr },
-    { "/api/reboot",     HTTPD_POST, HandleReboot,    nullptr },
+    { "/",               HTTP_GET,  HandleRoot,      nullptr },
+    { "/api/status",     HTTP_GET,  HandleStatus,    nullptr },
+    { "/api/led",        HTTP_POST, HandleLed,       nullptr },
+    { "/api/led/red",    HTTP_POST, HandleLedRed,    nullptr },
+    { "/api/motor",      HTTP_POST, HandleMotor,     nullptr },
+    { "/api/motor/stop", HTTP_POST, HandleMotorStop, nullptr },
+    { "/api/skyeye",     HTTP_POST, HandleSkyEye,    nullptr },
+    { "/api/reboot",     HTTP_POST, HandleReboot,    nullptr },
 };
 
 }  // namespace
@@ -363,7 +368,8 @@ esp_err_t AdminServer::Start(uint16_t port) {
         }
     }
 
-    // mDNS：moss-admin.local（原厂可能已初始化 mdns，重复初始化不算致命）
+#if defined(CONFIG_ESP_550W_HAS_LEGACY_MDNS)
+    // mDNS：moss-admin.local（仅当环境提供旧版 mdns 组件时编译）
     err = mdns_init();
     if (err == ESP_OK || err == ESP_ERR_INVALID_STATE) {
         mdns_hostname_set("moss-admin");
@@ -373,6 +379,10 @@ esp_err_t AdminServer::Start(uint16_t port) {
     } else {
         ESP_LOGW(TAG, "mDNS init failed (0x%x); use device IP directly", err);
     }
+#else
+    // ESP-IDF v6 无独立 mdns 组件：提示用设备 IP 访问（serial 日志会打印 IP）
+    ESP_LOGI(TAG, "Admin console at http://<device-ip>:%u (mDNS unavailable on IDF v6)", port);
+#endif
 
     running_ = true;
     ESP_LOGI(TAG, "Admin server started on port %u", port);
@@ -385,7 +395,9 @@ void AdminServer::Stop() {
         httpd_stop(static_cast<httpd_handle_t>(server_handle_));
         server_handle_ = nullptr;
     }
+#if defined(CONFIG_ESP_550W_HAS_LEGACY_MDNS)
     mdns_service_remove("_http", "_tcp");
+#endif
     running_ = false;
     ESP_LOGI(TAG, "Admin server stopped");
 }

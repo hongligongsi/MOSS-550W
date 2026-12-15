@@ -14,12 +14,12 @@
 // ============================================================================
 #include "mcp_syskey.h"
 #include "mcp_server.h"
-#include "config.h"
+#include "../config.h"
 
 #include <esp_log.h>
 #include <esp_http_client.h>
-#include <esp_efuse_mac.h>
 #include <esp_efuse.h>
+#include <esp_mac.h>
 #include <mbedtls/md.h>
 #include <nvs_flash.h>
 #include <cJSON.h>
@@ -142,7 +142,7 @@ void InitFromNvs() {
 // ---------------------------------------------------------------------------
 std::string GetSerialNumber() {
     uint8_t mac[6] = {};
-    if (esp_efuse_mac_get_default(mac) != ESP_OK) return "UNKNOWN";
+    if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) return "UNKNOWN";
     char buf[13];
     snprintf(buf, sizeof(buf), "%02X%02X%02X%02X%02X%02X",
              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -155,7 +155,7 @@ std::string GetSerialNumber() {
 // ---------------------------------------------------------------------------
 std::string GetMacAddress() {
     uint8_t mac[6] = {};
-    if (esp_efuse_mac_get_default(mac) != ESP_OK) return "00:00:00:00:00:00";
+    if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) return "00:00:00:00:00:00";
     char buf[18];
     snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X",
              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -173,7 +173,7 @@ std::string GetMacAddress() {
 std::string GetBoardMarker() {
     // 先尝试读 BLOCK3（常用用户区），读不到再 fallback 到 NVS
     uint8_t marker[9] = {};  // 8 字节 + '\0'
-    esp_err_t rc = esp_efuse_read_block(3, marker, 0, 64);  // 最多读 64 bit
+    esp_err_t rc = esp_efuse_read_block(static_cast<esp_efuse_block_t>(3), marker, 0, 64);  // 最多读 64 bit
     if (rc == ESP_OK) {
         // 只取可打印 ASCII 开头的前缀（避免 eFuse 剩余脏数据）
         size_t len = 0;
@@ -213,7 +213,7 @@ std::string GetHwRevision() {
 // esp_http_client 事件回调：收 body
 // ---------------------------------------------------------------------------
 esp_err_t HttpOnDataSysKey(esp_http_client_event_t* evt) {
-    if (evt->event_id == HTTP_EVENT_ON_DATA && evt->data_len > 0 && !evt->chunked) {
+    if (evt->event_id == HTTP_EVENT_ON_DATA && evt->data_len > 0) {
         auto* buf = reinterpret_cast<std::string*>(evt->user_data);
         buf->append(static_cast<const char*>(evt->data), evt->data_len);
     }

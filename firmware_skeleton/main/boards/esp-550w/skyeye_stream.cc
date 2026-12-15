@@ -11,7 +11,10 @@
 
 #include <esp_log.h>
 #include <esp_netif.h>
+// ESP-IDF v6 已移除独立 mdns 组件：默认关闭，用 IP 访问；定义 CONFIG_ESP_550W_HAS_LEGACY_MDNS=1 可启用
+#if defined(CONFIG_ESP_550W_HAS_LEGACY_MDNS)
 #include <mdns.h>
+#endif
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -101,10 +104,10 @@ esp_err_t SkyEyeStreamServer::Start(Ov2640Camera* camera, uint16_t port,
     }
 
     httpd_uri_t uris[] = {
-        { "/",         HTTPD_GET, HandleRoot,     nullptr },
-        { "/stream",   HTTPD_GET, HandleStream,   nullptr },
-        { "/snapshot", HTTPD_GET, HandleSnapshot, nullptr },
-        { "/status",   HTTPD_GET, HandleStatus,   nullptr },
+        { "/",         HTTP_GET, HandleRoot,     nullptr },
+        { "/stream",   HTTP_GET, HandleStream,   nullptr },
+        { "/snapshot", HTTP_GET, HandleSnapshot, nullptr },
+        { "/status",   HTTP_GET, HandleStatus,   nullptr },
     };
     for (auto& uri : uris) {
         err = httpd_register_uri_handler(server, &uri);
@@ -126,6 +129,7 @@ esp_err_t SkyEyeStreamServer::Start(Ov2640Camera* camera, uint16_t port,
 
     // 复用 moss-admin.local 主机名，避免 ESP-IDF mDNS 单主机名限制。
     // 后台在 :8080，天眼在 :80，两者通过端口区分。
+#if defined(CONFIG_ESP_550W_HAS_LEGACY_MDNS)
     err = mdns_init();
     if (err == ESP_OK || err == ESP_ERR_INVALID_STATE) {
         mdns_hostname_set("moss-admin");
@@ -139,6 +143,9 @@ esp_err_t SkyEyeStreamServer::Start(Ov2640Camera* camera, uint16_t port,
     } else {
         ESP_LOGW(TAG, "mDNS unavailable: 0x%x", err);
     }
+#else
+    ESP_LOGI(TAG, "mDNS disabled (IDF v6): use device IP directly");
+#endif
 
     ESP_LOGI(TAG, "SkyEye MJPEG started: port=%u interval=%ums",
              port_, static_cast<unsigned>(frame_interval_ms_));
@@ -154,7 +161,9 @@ void SkyEyeStreamServer::Stop() {
         server_ = nullptr;
     }
     if (mdns_service_added_) {
+#if defined(CONFIG_ESP_550W_HAS_LEGACY_MDNS)
         mdns_service_remove("_skyeye", "_tcp");
+#endif
         mdns_service_added_ = false;
     }
     // 推流结束恢复识物/快照用的高质量档位，避免识物图片糊
@@ -188,7 +197,8 @@ esp_err_t SkyEyeStreamServer::HandleRoot(httpd_req_t* req) {
 esp_err_t SkyEyeStreamServer::HandleStream(httpd_req_t* req) {
     auto& self = GetInstance();
     if (!self.running_.load(std::memory_order_acquire) || self.camera_ == nullptr) {
-        return httpd_resp_send_err(req, HTTPD_503_SERVICE_UNAVAILABLE, "skyeye not running");
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_send(req, "skyeye not running", HTTPD_RESP_USE_STRLEN);
     }
 
     // 限制为 2 个客户端：允许后台预览与独立直播页同时观看，
@@ -197,8 +207,9 @@ esp_err_t SkyEyeStreamServer::HandleStream(httpd_req_t* req) {
     if (previous >= kMaxStreamClients) {
         self.client_count_.fetch_sub(1, std::memory_order_acq_rel);
         httpd_resp_set_hdr(req, "Retry-After", "3");
-        return httpd_resp_send_err(req, HTTPD_503_SERVICE_UNAVAILABLE,
-                                    "too many stream clients");
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_send(req,
+                                    "too many stream clients", HTTPD_RESP_USE_STRLEN);
     }
     ClientGuard guard(self.client_count_);
 
@@ -253,7 +264,8 @@ esp_err_t SkyEyeStreamServer::HandleStream(httpd_req_t* req) {
 esp_err_t SkyEyeStreamServer::HandleSnapshot(httpd_req_t* req) {
     auto& self = GetInstance();
     if (!self.running_.load(std::memory_order_acquire) || self.camera_ == nullptr) {
-        return httpd_resp_send_err(req, HTTPD_503_SERVICE_UNAVAILABLE, "skyeye not running");
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_send(req, "skyeye not running", HTTPD_RESP_USE_STRLEN);
     }
 
     std::string jpeg;

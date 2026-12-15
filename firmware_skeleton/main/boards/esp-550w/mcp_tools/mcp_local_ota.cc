@@ -19,7 +19,10 @@
 #include <esp_partition.h>
 #include <esp_system.h>
 #include <esp_netif.h>
+// ESP-IDF v6 已移除独立 mdns 组件：默认关闭，用 IP 访问；定义 CONFIG_ESP_550W_HAS_LEGACY_MDNS=1 可启用
+#if defined(CONFIG_ESP_550W_HAS_LEGACY_MDNS)
 #include <mdns.h>
+#endif
 #include <cJSON.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -120,7 +123,7 @@ struct OtaCtx {
     httpd_handle_t server = nullptr;    // HTTP 服务句柄
     bool running = false;               // 服务是否启动
     bool mdns_added = false;            // mDNS 服务是否注册成功
-    esp_ota_handle_t ota_handle = nullptr;  // 当前 OTA 写入句柄（nullptr=空闲）
+    esp_ota_handle_t ota_handle = 0;  // 当前 OTA 写入句柄（0=空闲；IDF v6 起为 uint32_t）
     bool ota_active = false;            // 是否正在执行 OTA 写入
     size_t ota_total = 0;               // 当前 OTA 固件总大小（字节）
     size_t ota_written = 0;             // 已写入字节数
@@ -170,13 +173,14 @@ esp_err_t HandleOtaRoot(httpd_req_t* req) {
 // ---------------------------------------------------------------------------
 esp_err_t HandleNow(httpd_req_t* req) {
     const esp_partition_t* running = esp_ota_get_running_partition();
-    const esp_partition_t* target = esp_ota_get_state_partition();
+    // IDF v6: esp_ota_get_state_partition 需 2 参且返回状态，此处用「下一个可写分区」
+    const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
 
     cJSON* root = cJSON_CreateObject();
     if (running) {
         cJSON_AddNumberToObject(root, "address", running->address);
         // offset 显示为 0xHEX，保持整型即可
-        const char* slot_name = (running->label) ? running->label : "unknown";
+        const char* slot_name = (running->label[0]) ? running->label : "unknown";
         cJSON_AddStringToObject(root, "ota_slot", slot_name);
     } else {
         cJSON_AddNumberToObject(root, "address", 0);
@@ -184,7 +188,7 @@ esp_err_t HandleNow(httpd_req_t* req) {
     }
     // 目标分区（下一个要刷的）：OTA 分区对（ota_0 / ota_1）交替
     if (target) {
-        const char* t = (target->label) ? target->label : "ota_next";
+        const char* t = (target->label[0]) ? target->label : "ota_next";
         // 同时告诉用户"下一个要刷到哪个分区"
         cJSON_AddStringToObject(root, "next_slot", t);
     }
@@ -221,7 +225,8 @@ esp_err_t HandleOtaStatus(httpd_req_t* req) {
 // ---------------------------------------------------------------------------
 esp_err_t HandleUpload(httpd_req_t* req) {
     if (g_ctx.ota_active) {
-        return httpd_resp_send_err(req, HTTPD_409_CONFLICT, "OTA already in progress");
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_send(req, "OTA already in progress", HTTPD_RESP_USE_STRLEN);
     }
 
     esp_err_t rc = ESP_OK;
@@ -237,10 +242,11 @@ esp_err_t HandleUpload(httpd_req_t* req) {
     const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
     if (!target) {
         ESP_LOGE(TAG, "no next OTA partition found");
-        return httpd_resp_send_err(req, HTTPD_503_SERVICE_UNAVAILABLE, "no OTA partition");
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_send(req, "no OTA partition", HTTPD_RESP_USE_STRLEN);
     }
     ESP_LOGI(TAG, "target partition: %s @ 0x%lx, size 0x%lx",
-             target->label ? target->label : "?",
+             target->label[0] ? target->label : "?",
              (unsigned long)target->address,
              (unsigned long)target->size);
 
@@ -248,13 +254,13 @@ esp_err_t HandleUpload(httpd_req_t* req) {
     g_ctx.ota_active = true;
     g_ctx.ota_total = static_cast<size_t>(content_len);
     g_ctx.ota_written = 0;
-    g_ctx.ota_slot_name = target->label ? target->label : std::string("?");
+    g_ctx.ota_slot_name = target->label[0] ? target->label : std::string("?");
 
     rc = esp_ota_begin(target, OTA_SIZE_UNKNOWN, &g_ctx.ota_handle);
     if (rc != ESP_OK) {
         ESP_LOGE(TAG, "esp_ota_begin failed: 0x%x", rc);
         g_ctx.ota_active = false;
-        g_ctx.ota_handle = nullptr;
+        g_ctx.ota_handle = 0;
         g_ctx.ota_total = 0; g_ctx.ota_written = 0;
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "ota begin failed");
     }
@@ -270,7 +276,7 @@ esp_err_t HandleUpload(httpd_req_t* req) {
             ESP_LOGE(TAG, "recv failed: %d (expected %d more)", got, remaining);
             // 中断写入，回滚 OTA
             esp_ota_abort(g_ctx.ota_handle);
-            g_ctx.ota_handle = nullptr;
+            g_ctx.ota_handle = 0;
             g_ctx.ota_active = false;
             return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "connection lost mid-upload");
         }
@@ -278,7 +284,7 @@ esp_err_t HandleUpload(httpd_req_t* req) {
         if (rc != ESP_OK) {
             ESP_LOGE(TAG, "esp_ota_write failed: 0x%x", rc);
             esp_ota_abort(g_ctx.ota_handle);
-            g_ctx.ota_handle = nullptr;
+            g_ctx.ota_handle = 0;
             g_ctx.ota_active = false;
             return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "ota write failed");
         }
@@ -293,7 +299,7 @@ esp_err_t HandleUpload(httpd_req_t* req) {
 
     // 4. 完成 OTA：写引导标记
     rc = esp_ota_end(g_ctx.ota_handle);
-    g_ctx.ota_handle = nullptr;
+    g_ctx.ota_handle = 0;
     if (rc != ESP_OK) {
         ESP_LOGE(TAG, "esp_ota_end failed: 0x%x", rc);
         g_ctx.ota_active = false;
@@ -327,10 +333,10 @@ esp_err_t HandleUpload(httpd_req_t* req) {
 
 // ---- URI 注册表 ----
 httpd_uri_t kOtaUris[] = {
-    { "/",       HTTPD_GET,   HandleOtaRoot, nullptr },
-    { "/Now",    HTTPD_GET,   HandleNow,     nullptr },
-    { "/upload", HTTPD_POST,  HandleUpload,  nullptr },
-    { "/status", HTTPD_GET,   HandleOtaStatus, nullptr },
+    { "/",       HTTP_GET,   HandleOtaRoot, nullptr },
+    { "/Now",    HTTP_GET,   HandleNow,     nullptr },
+    { "/upload", HTTP_POST,  HandleUpload,  nullptr },
+    { "/status", HTTP_GET,   HandleOtaStatus, nullptr },
 };
 
 // ---------------------------------------------------------------------------
@@ -376,6 +382,7 @@ esp_err_t OtaServerStart() {
     }
 
     // mDNS: moss-ota.local
+#if defined(CONFIG_ESP_550W_HAS_LEGACY_MDNS)
     err = mdns_init();
     if (err == ESP_OK || err == ESP_ERR_INVALID_STATE) {
         mdns_hostname_set("moss-ota");
@@ -387,6 +394,10 @@ esp_err_t OtaServerStart() {
         ESP_LOGW(TAG, "mDNS init failed: 0x%x; use IP directly %s",
                  err, LocalIpStr().c_str());
     }
+#else
+    (void)LocalIpStr();
+    ESP_LOGI(TAG, "mDNS disabled (IDF v6): use device IP directly");
+#endif
 
     g_ctx.running = true;
     ESP_LOGI(TAG, "OTA server started on port %u", cfg.server_port);
@@ -400,7 +411,7 @@ void OtaServerStop() {
     if (g_ctx.ota_active && g_ctx.ota_handle) {
         ESP_LOGW(TAG, "aborting in-progress OTA write");
         esp_ota_abort(g_ctx.ota_handle);
-        g_ctx.ota_handle = nullptr;
+        g_ctx.ota_handle = 0;
         g_ctx.ota_active = false;
     }
 
@@ -409,7 +420,9 @@ void OtaServerStop() {
         g_ctx.server = nullptr;
     }
     if (g_ctx.mdns_added) {
+#if defined(CONFIG_ESP_550W_HAS_LEGACY_MDNS)
         mdns_service_remove("_http", "_tcp");
+#endif
         g_ctx.mdns_added = false;
     }
 
