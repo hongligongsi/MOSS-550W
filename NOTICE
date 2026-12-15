@@ -4,6 +4,13 @@ Copyright (c) 2026 MOSS 550W Replication Project contributors
 This project contains original work and references third-party projects.
 No single license in this repository grants rights over third-party materials.
 
+This project is a learning-oriented derivative re-implementation of the
+"Wandering Earth 550W (MOSS) Xiaozhi AI Hub V3.0" hardware project published
+by zk272761180. The board support and peripheral code were independently
+written from publicly available hardware documentation and observed firmware
+behavior; no original schematics, PCB files, firmware binaries or
+reverse-engineered pseudo-code are copied, modified or redistributed here.
+
 1. Original project work
    The original source code in firmware_skeleton/ and original documentation
    authored by the project contributors are licensed under the MIT License.
