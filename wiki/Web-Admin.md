@@ -118,7 +118,7 @@ OTA 页面与后台管理页共用，避免多处硬编码不一致。
 - 最近 32 条操作日志 + MCP 调用日志；
 - 配置导出/导入。
 
-## 4. 页面结构
+## 5. 页面结构
 
 ```text
 admin_page.html
@@ -135,7 +135,7 @@ esp_http_server :8080
 
 `admin_page.html` 是源文件，可以直接用浏览器打开预览。修改后必须重新生成内嵌文件。
 
-## 5. 重新生成页面
+## 6. 重新生成页面
 
 在仓库根目录执行：
 
@@ -149,7 +149,7 @@ python firmware_skeleton/main/boards/esp-550w/tools/gen_admin_page.py
 python main/boards/esp-550w/tools/gen_admin_page.py
 ```
 
-## 6. 状态轮询
+## 7. 状态轮询
 
 页面定时请求：
 
@@ -159,7 +159,7 @@ GET /api/status
 
 默认轮询间隔为 2 秒。控制接口使用 POST 和 JSON。
 
-## 7. 安全说明（V3.0 已加强）
+## 8. 安全说明（V3.0 已加强）
 
 后台已接入鉴权与访问控制（实现见 `admin_auth.h/.cc`）：
 
@@ -179,7 +179,7 @@ GET /api/status
 
 如果设备部署在不可信网络，仍建议额外增加管理端口隔离或 HTTPS 反向代理。
 
-## 8. 常见问题
+## 9. 常见问题
 
 ### 打不开页面
 
