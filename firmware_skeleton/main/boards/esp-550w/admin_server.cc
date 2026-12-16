@@ -20,6 +20,10 @@
 #include "wake_word_config.h"
 #include "person_track.h"
 #include "ws2812_led.h"
+#include "time_sync.h"
+#include "moss_mqtt.h"
+#include "moss_oled_display.h"
+#include "net_config_logic.h"
 #include "mcp_tools/mcp_skyeye.h"
 #include "mcp_log.h"
 #include "skyeye_stream.h"
@@ -1120,6 +1124,277 @@ esp_err_t HandleCameraPost(httpd_req_t* req) {
     return SendJson(req, root);
 }
 
+// ============================================================================
+// GET / POST /api/time —— 时间校准与时区设置
+// ----------------------------------------------------------------------------
+// GET 返回：synced / epoch（UTC 秒）/ local_time / tz_offset_min / ntp_server / auto_sync
+// POST 可部分更新：{ tz_offset_min?, ntp_server?, auto_sync?, sync_now? }
+//   tz_offset_min  -720..840（分），如 480 = UTC+8
+//   ntp_server     1..63 字符主机名/IP（字母数字 . - _）
+//   auto_sync      true/false，联网自动 SNTP
+//   sync_now       true 时立即发起一次 SNTP 同步（不受 auto_sync 限制）
+// ============================================================================
+cJSON* BuildTimeJson() {
+    auto& ts = TimeSync::GetInstance();
+    const TimeSync::Config cfg = ts.GetConfig();
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "synced", ts.IsSynced());
+    cJSON_AddNumberToObject(root, "epoch", static_cast<double>(time(nullptr)));
+    cJSON_AddStringToObject(root, "local_time", ts.GetLocalTimeString().c_str());
+    cJSON_AddNumberToObject(root, "tz_offset_min", cfg.tz_offset_min);
+    cJSON_AddStringToObject(root, "ntp_server", cfg.ntp_server.c_str());
+    cJSON_AddBoolToObject(root, "auto_sync", cfg.auto_sync);
+    return root;
+}
+
+esp_err_t HandleTimeGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    return SendJson(req, BuildTimeJson());
+}
+
+esp_err_t HandleTimePost(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    cJSON* body = ReadJsonBody(req);
+    if (body == nullptr) return SendError(req, "invalid JSON");
+
+    bool has_tz = false, has_ntp = false, has_auto = false, sync_now = false;
+    int tz = 0;
+    std::string ntp;
+    bool auto_sync = true;
+
+    cJSON* tz_item = cJSON_GetObjectItemCaseSensitive(body, "tz_offset_min");
+    if (tz_item != nullptr) {
+        if (!cJSON_IsNumber(tz_item) || !time_logic::IsValidTzOffset(tz_item->valueint)) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "tz_offset_min 必须在 -720..840 之间");
+        }
+        has_tz = true;
+        tz = tz_item->valueint;
+    }
+    cJSON* ntp_item = cJSON_GetObjectItemCaseSensitive(body, "ntp_server");
+    if (ntp_item != nullptr) {
+        if (!cJSON_IsString(ntp_item) || ntp_item->valuestring == nullptr ||
+            !time_logic::IsValidNtpServer(ntp_item->valuestring)) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request",
+                                   "ntp_server 格式无效：仅允许主机名/IP（字母数字 . - _）");
+        }
+        has_ntp = true;
+        ntp = ntp_item->valuestring;
+    }
+    cJSON* auto_item = cJSON_GetObjectItemCaseSensitive(body, "auto_sync");
+    if (auto_item != nullptr) {
+        if (!cJSON_IsBool(auto_item)) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "auto_sync 必须为布尔值");
+        }
+        has_auto = true;
+        auto_sync = cJSON_IsTrue(auto_item);
+    }
+    cJSON* sync_item = cJSON_GetObjectItemCaseSensitive(body, "sync_now");
+    if (sync_item != nullptr && cJSON_IsBool(sync_item)) sync_now = cJSON_IsTrue(sync_item);
+    cJSON_Delete(body);
+
+    esp_err_t err = TimeSync::GetInstance().UpdateConfig(has_tz, tz, has_ntp, ntp, has_auto, auto_sync);
+    if (err == ESP_ERR_INVALID_ARG) {
+        return SendStatusError(req, "400 Bad Request", "时间参数无效");
+    }
+    if (sync_now) TimeSync::GetInstance().RequestSync();
+    if (err != ESP_OK) {
+        return SendStatusError(req, "500 Internal Server Error", "时间配置已生效但保存失败");
+    }
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "time",
+                                 std::string("tz=") + std::to_string(tz) +
+                                 (sync_now ? " sync_now=1" : ""), true);
+    cJSON* root = BuildTimeJson();
+    cJSON_AddStringToObject(root, "message", sync_now ? "已请求立即校准" : "时间设置已应用");
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// GET / POST /api/display —— OLED 方向与无操作熄屏时长
+// ----------------------------------------------------------------------------
+// GET 返回：oled（是否初始化成功）/ orientation（0 正常 1 180° 2 左右镜像 3 上下镜像）
+//           orientation_name / idle_timeout_sec（0=常亮）/ screen_on
+// POST 可部分更新：{ orientation?: 0..3, idle_timeout_sec?: 0 或 5..3600 }
+// ============================================================================
+cJSON* BuildDisplayJson() {
+    MossOledDisplay* oled = MossOledDisplay::GetActive();
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "oled", oled != nullptr);
+    if (oled != nullptr) {
+        const int orient = oled->GetOrientation();
+        cJSON_AddNumberToObject(root, "orientation", orient);
+        cJSON_AddStringToObject(root, "orientation_name", display_logic::OrientationName(orient));
+        cJSON_AddNumberToObject(root, "idle_timeout_sec", oled->GetIdleTimeoutSec());
+        cJSON_AddBoolToObject(root, "screen_on", oled->IsScreenOn());
+    }
+    return root;
+}
+
+esp_err_t HandleDisplayGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    return SendJson(req, BuildDisplayJson());
+}
+
+esp_err_t HandleDisplayPost(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    cJSON* body = ReadJsonBody(req);
+    if (body == nullptr) return SendError(req, "invalid JSON");
+
+    MossOledDisplay* oled = MossOledDisplay::GetActive();
+    if (oled == nullptr) {
+        cJSON_Delete(body);
+        return SendStatusError(req, "503 Service Unavailable", "OLED 不可用（初始化失败）");
+    }
+
+    bool has_orient = false, has_idle = false;
+    int orient = 0, idle = 0;
+    cJSON* o_item = cJSON_GetObjectItemCaseSensitive(body, "orientation");
+    if (o_item != nullptr) {
+        if (!cJSON_IsNumber(o_item) || !display_logic::IsValidOrientation(o_item->valueint)) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "orientation 必须为 0..3");
+        }
+        has_orient = true;
+        orient = o_item->valueint;
+    }
+    cJSON* i_item = cJSON_GetObjectItemCaseSensitive(body, "idle_timeout_sec");
+    if (i_item != nullptr) {
+        if (!cJSON_IsNumber(i_item) || !display_logic::IsValidIdleTimeout(i_item->valueint)) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "idle_timeout_sec 必须为 0（常亮）或 5..3600 秒");
+        }
+        has_idle = true;
+        idle = i_item->valueint;
+    }
+    cJSON_Delete(body);
+    if (!has_orient && !has_idle) {
+        return SendStatusError(req, "400 Bad Request", "缺少 orientation 或 idle_timeout_sec");
+    }
+
+    if (has_orient) oled->SetOrientation(orient);
+    if (has_idle) oled->SetIdleTimeoutSec(idle);
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "display",
+                                 std::string("orient=") + std::to_string(orient) +
+                                 " idle=" + std::to_string(idle), true);
+    cJSON* root = BuildDisplayJson();
+    cJSON_AddStringToObject(root, "message", "屏幕设置已应用");
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// GET / POST /api/mqtt —— MQTT / Home Assistant 配置
+// ----------------------------------------------------------------------------
+// GET 返回：enabled/host/port/username/password_set/client_id/resolved_client_id/
+//           discovery_prefix/connected/status/last_error/base_topic/entities
+// POST 可部分更新：{ enabled?, host?, port?, username?, password?, client_id?, discovery_prefix? }
+//   注意：password 字段不返回原文，仅返回 password_set；POST 省略 password 即保持原密码。
+// ============================================================================
+cJSON* BuildMqttJson() {
+    auto& m = MossMqtt::GetInstance();
+    const MqttConfig cfg = m.GetConfig();
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "enabled", cfg.enabled);
+    cJSON_AddStringToObject(root, "host", cfg.host.c_str());
+    cJSON_AddNumberToObject(root, "port", cfg.port);
+    cJSON_AddStringToObject(root, "username", cfg.username.c_str());
+    cJSON_AddBoolToObject(root, "password_set", !cfg.password.empty());
+    cJSON_AddStringToObject(root, "client_id", cfg.client_id.c_str());
+    cJSON_AddStringToObject(root, "resolved_client_id", m.GetResolvedClientId().c_str());
+    cJSON_AddStringToObject(root, "discovery_prefix", cfg.discovery_prefix.c_str());
+    cJSON_AddBoolToObject(root, "connected", m.IsConnected());
+    cJSON_AddStringToObject(root, "status", m.GetStatus().c_str());
+    cJSON_AddStringToObject(root, "last_error", m.GetLastError().c_str());
+    cJSON_AddStringToObject(root, "base_topic", m.GetBaseTopic().c_str());
+    cJSON_AddNumberToObject(root, "entities", MossMqtt::kEntityCount);
+    return root;
+}
+
+esp_err_t HandleMqttGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    return SendJson(req, BuildMqttJson());
+}
+
+esp_err_t HandleMqttPost(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    cJSON* body = ReadJsonBody(req);
+    if (body == nullptr) return SendError(req, "invalid JSON");
+
+    MqttConfig cfg = MossMqtt::GetInstance().GetConfig();
+    cJSON* item = nullptr;
+    if ((item = cJSON_GetObjectItemCaseSensitive(body, "enabled")) != nullptr) {
+        if (!cJSON_IsBool(item)) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "enabled 必须为布尔值");
+        }
+        cfg.enabled = cJSON_IsTrue(item);
+    }
+    if ((item = cJSON_GetObjectItemCaseSensitive(body, "host")) != nullptr) {
+        if (!cJSON_IsString(item) || item->valuestring == nullptr) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "host 必须为字符串");
+        }
+        cfg.host = item->valuestring;
+    }
+    if ((item = cJSON_GetObjectItemCaseSensitive(body, "port")) != nullptr) {
+        if (!cJSON_IsNumber(item)) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "port 必须为数字");
+        }
+        cfg.port = item->valueint;
+    }
+    if ((item = cJSON_GetObjectItemCaseSensitive(body, "username")) != nullptr) {
+        if (!cJSON_IsString(item) || item->valuestring == nullptr) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "username 必须为字符串");
+        }
+        cfg.username = item->valuestring;
+    }
+    if ((item = cJSON_GetObjectItemCaseSensitive(body, "password")) != nullptr) {
+        if (!cJSON_IsString(item) || item->valuestring == nullptr) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "password 必须为字符串");
+        }
+        cfg.password = item->valuestring;
+    }
+    if ((item = cJSON_GetObjectItemCaseSensitive(body, "client_id")) != nullptr) {
+        if (!cJSON_IsString(item) || item->valuestring == nullptr) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "client_id 必须为字符串");
+        }
+        cfg.client_id = item->valuestring;
+    }
+    if ((item = cJSON_GetObjectItemCaseSensitive(body, "discovery_prefix")) != nullptr) {
+        if (!cJSON_IsString(item) || item->valuestring == nullptr) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "discovery_prefix 必须为字符串");
+        }
+        cfg.discovery_prefix = item->valuestring;
+    }
+    cJSON_Delete(body);
+
+    std::string err;
+    esp_err_t rc = MossMqtt::GetInstance().ApplyConfig(cfg, err);
+    if (rc == ESP_ERR_INVALID_ARG) {
+        return SendStatusError(req, "400 Bad Request", err.c_str());
+    }
+    if (rc != ESP_OK) {
+        return SendStatusError(req, "500 Internal Server Error", err.c_str());
+    }
+    AdminAuth::GetInstance().Log(
+        GetPeerIp(req), "mqtt",
+        std::string("enabled=") + (cfg.enabled ? "1" : "0") + " host=" + cfg.host +
+            ":" + std::to_string(cfg.port) + " prefix=" + cfg.discovery_prefix,
+        true);
+    cJSON* root = BuildMqttJson();
+    cJSON_AddStringToObject(root, "message", "MQTT 配置已应用");
+    return SendJson(req, root);
+}
+
 // ---- URI 注册表 ----
 // 只给前 4 个字段（不同 IDF 版本该结构体尾部字段数不同，剩余自动零初始化）
 httpd_uri_t kUris[] = {
@@ -1129,6 +1404,12 @@ httpd_uri_t kUris[] = {
     { "/api/login",        HTTP_POST,    HandleLogin,        nullptr },
     { "/api/logout",       HTTP_POST,    HandleLogout,       nullptr },
     { "/api/status",       HTTP_GET,     HandleStatus,       nullptr },
+    { "/api/time",         HTTP_GET,     HandleTimeGet,      nullptr },
+    { "/api/time",         HTTP_POST,    HandleTimePost,     nullptr },
+    { "/api/display",      HTTP_GET,     HandleDisplayGet,   nullptr },
+    { "/api/display",      HTTP_POST,    HandleDisplayPost,  nullptr },
+    { "/api/mqtt",         HTTP_GET,     HandleMqttGet,      nullptr },
+    { "/api/mqtt",         HTTP_POST,    HandleMqttPost,     nullptr },
     { "/api/wakeword",     HTTP_GET,     HandleWakeWordGet,  nullptr },
     { "/api/wakeword",     HTTP_POST,    HandleWakeWordPost, nullptr },
     { "/api/track",        HTTP_GET,     HandleTrackGet,     nullptr },
@@ -1181,7 +1462,7 @@ esp_err_t AdminServer::Start(uint16_t port) {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = port;
     config.uri_match_fn = httpd_uri_match_wildcard;
-    config.max_uri_handlers = 28;   // 当前 24 条，留余量
+    config.max_uri_handlers = 36;   // 当前 30 条，留余量
     config.stack_size = 8192;
 
     httpd_handle_t server = nullptr;

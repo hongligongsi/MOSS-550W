@@ -247,12 +247,12 @@
     width:20px;height:20px;border-radius:50%;background:#fff;
     box-shadow:0 1px 4px rgba(0,0,0,.25);border:0;cursor:pointer;
   }
-  input[type=number],input[type=text],select{
+  input[type=number],input[type=text],select,input[type=password]{
     width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:9px;
     background:var(--card-2);font-size:14px;font-family:inherit;color:var(--ink);
     outline:none;transition:border-color .15s,box-shadow .15s;
   }
-  input[type=number]:focus,input[type=text]:focus{
+  input[type=number]:focus,input[type=text]:focus,input[type=password]:focus{
     border-color:var(--blue);box-shadow:0 0 0 3px var(--tint-blue);
   }
   input[type=color]{
@@ -497,6 +497,66 @@
   <!-- ============ 视觉与系统 ============ -->
   <div class="section-title">视觉与系统</div>
   <div class="grid">
+    <!-- 时间校准 -->
+    <section class="card">
+      <h2><span class="ico">◷</span> 时间校准</h2>
+      <div class="srow"><span class="slabel">设备本地时间</span><span class="svalue" id="timeNow">—</span></div>
+      <div class="srow"><span class="slabel">对时状态</span><span class="svalue" id="timeState">读取中…</span></div>
+      <label for="tzSelect">时区</label>
+      <select id="tzSelect"></select>
+      <label for="ntpServer">NTP 服务器</label>
+      <input type="text" id="ntpServer" placeholder="ntp.aliyun.com" autocomplete="off" spellcheck="false">
+      <div class="srow">
+        <span class="slabel">联网自动校时</span>
+        <label class="switch"><input type="checkbox" id="autoSync" checked><i></i></label>
+      </div>
+      <div class="row">
+        <button class="primary wide" id="timeSave">保存并应用</button>
+        <button class="tinted wide" id="timeSyncNow">立即校准</button>
+      </div>
+      <div class="hint" id="timeTip">联网后自动通过 SNTP 校时，每小时重同步；连上小智云端时也会用服务端时间校正一次。</div>
+    </section>
+
+    <!-- OLED 屏幕 -->
+    <section class="card">
+      <h2><span class="ico">▣</span> OLED 屏幕</h2>
+      <label>显示方向</label>
+      <div class="seg" id="orientSeg">
+        <button data-o="0" class="on">正常</button>
+        <button data-o="1">180° 翻转</button>
+        <button data-o="2">左右镜像</button>
+        <button data-o="3">上下镜像</button>
+      </div>
+      <label for="idleTimeout">无操作熄屏 <span id="idleTimeoutVal">30 秒</span></label>
+      <input type="range" id="idleTimeout" min="0" max="300" step="15" value="30">
+      <div class="row"><button class="tinted wide" id="displayApply">应用屏幕设置</button></div>
+      <div class="hint" id="displayTip">128×64 SSD1306：方向修改立即生效并掉电保存；熄屏滑到 0 表示常亮。</div>
+    </section>
+
+    <!-- Home Assistant (MQTT) -->
+    <section class="card">
+      <h2><span class="ico">⇄</span> Home Assistant</h2>
+      <div class="srow">
+        <span class="slabel">启用 MQTT</span>
+        <label class="switch"><input type="checkbox" id="mqttEnabled"><i></i></label>
+      </div>
+      <label for="mqttHost">Broker 地址</label>
+      <input type="text" id="mqttHost" placeholder="192.168.1.10（不含 mqtt://）" autocomplete="off" spellcheck="false">
+      <label for="mqttPort">端口</label>
+      <input type="number" id="mqttPort" value="1883" min="1" max="65535">
+      <label for="mqttUser">用户名（可选）</label>
+      <input type="text" id="mqttUser" autocomplete="off" spellcheck="false">
+      <label for="mqttPass">密码（留空保持不变）</label>
+      <input type="password" id="mqttPass" placeholder="••••••" autocomplete="new-password">
+      <label for="mqttPrefix">Discovery 前缀</label>
+      <input type="text" id="mqttPrefix" value="homeassistant" autocomplete="off" spellcheck="false">
+      <label for="mqttClient">Client ID（可选）</label>
+      <input type="text" id="mqttClient" placeholder="自动生成 moss550w-xxxxxx" autocomplete="off" spellcheck="false">
+      <div class="row"><button class="primary wide" id="mqttSave">保存并连接</button></div>
+      <div class="hint" id="mqttStatus">状态：读取中…</div>
+      <div class="hint" id="mqttTopic">主题前缀：—</div>
+    </section>
+
     <section class="card">
       <h2><span class="ico">◉</span> 天眼</h2>
       <div class="row" style="margin-top:0">
@@ -523,6 +583,7 @@
 const $ = id => document.getElementById(id);
 let effect='auto', axis='h', dir=1, red=0, ledTouched=0;
 let ledTarget='main', ledState=null;
+let miscLoaded=false, orient=0, timeTouched=0, mqttLoaded=false, displayInfo=null;
 
 // ---- 外观主题：auto（跟随系统）/ light / dark，存 localStorage ----
 const THEME_KEY = 'moss550w.theme';
@@ -620,8 +681,9 @@ async function poll(){
   const s = await api('/api/status'); if(!s) return;
   setConn(true);
   if(!wwLoaded) loadWakeWord();
-  // 追踪状态每 5 次轮询刷新一次（约 10 秒），避免频繁请求
-  if((window.__pollCount=(window.__pollCount||0)+1)%5===0) loadTrack();
+  if(!miscLoaded){ miscLoaded=true; loadDisplay(); loadMqtt(); loadTime(); }
+  // 追踪/时间/MQTT 状态每 5 次轮询刷新一次（约 10 秒），避免频繁请求
+  if((window.__pollCount=(window.__pollCount||0)+1)%5===0){ loadTrack(); loadTime(); loadMqtt(); }
   $('devState').textContent = STATE_NAMES[s.device_state] ?? ('状态 '+s.device_state);
   $('voice').textContent = s.voice_detected?'检测中':'无';
   $('ip').textContent = s.ip;
@@ -831,6 +893,119 @@ $('trackApply').onclick=()=>{
     threshold_x100:+$('trackThr').value,
     tilt:$('trackTilt').checked?1:0
   })?.then(j=>{ if(j){ toast('参数已应用'); loadTrack(); } });
+};
+
+// ---- 时间校准 ----
+const TZ_OPTIONS = [
+  [-720,'UTC-12:00'],[-660,'UTC-11:00'],[-600,'UTC-10:00'],[-540,'UTC-09:00'],
+  [-480,'UTC-08:00 洛杉矶'],[-420,'UTC-07:00'],[-360,'UTC-06:00'],[-300,'UTC-05:00 纽约'],
+  [-240,'UTC-04:00'],[-210,'UTC-03:30'],[-180,'UTC-03:00'],[-120,'UTC-02:00'],
+  [-60,'UTC-01:00'],[0,'UTC±00:00 伦敦'],[60,'UTC+01:00'],[120,'UTC+02:00'],
+  [180,'UTC+03:00'],[210,'UTC+03:30'],[240,'UTC+04:00'],[270,'UTC+04:30'],
+  [300,'UTC+05:00'],[330,'UTC+05:30 新德里'],[345,'UTC+05:45'],[360,'UTC+06:00'],
+  [390,'UTC+06:30'],[420,'UTC+07:00 曼谷'],[480,'UTC+08:00 北京 / 上海'],[540,'UTC+09:00 东京'],
+  [570,'UTC+09:30'],[600,'UTC+10:00'],[630,'UTC+10:30'],[660,'UTC+11:00'],
+  [720,'UTC+12:00'],[780,'UTC+13:00'],[840,'UTC+14:00']
+];
+function tzLabel(min){
+  const sign = min>=0?'+':'-', a=Math.abs(min);
+  return 'UTC'+sign+String(Math.floor(a/60)).padStart(2,'0')+':'+String(a%60).padStart(2,'0');
+}
+function buildTzOptions(current){
+  const sel=$('tzSelect'); sel.innerHTML='';
+  const add=(v,label)=>{ const o=document.createElement('option'); o.value=String(v); o.textContent=label; sel.appendChild(o); };
+  TZ_OPTIONS.forEach(([v,l])=>add(v,l));
+  if(!TZ_OPTIONS.some(x=>x[0]===current)) add(current, tzLabel(current));
+  sel.dataset.built='1';
+}
+async function loadTime(){
+  const t = await api('/api/time'); if(!t) return;
+  if(!$('tzSelect').dataset.built) buildTzOptions(t.tz_offset_min);
+  $('timeNow').textContent = t.local_time && t.local_time!=='--' ? t.local_time : '未校准';
+  $('timeState').textContent = t.synced ? '已对时' : '未对时（等待联网 / 点击立即校准）';
+  const editing = ['tzSelect','ntpServer','autoSync'].some(id=>document.activeElement===$(id));
+  if(!editing && Date.now()-timeTouched>6000){
+    $('tzSelect').value=String(t.tz_offset_min);
+    $('ntpServer').value=t.ntp_server||'';
+    $('autoSync').checked = t.auto_sync!==false;
+  }
+}
+['tzSelect','ntpServer','autoSync'].forEach(id=>{
+  $(id).addEventListener('focus',()=>timeTouched=Date.now());
+  $(id).addEventListener('change',()=>timeTouched=Date.now());
+});
+$('timeSave').onclick=()=>{
+  timeTouched=0;
+  api('/api/time',{
+    tz_offset_min:+$('tzSelect').value,
+    ntp_server:$('ntpServer').value.trim(),
+    auto_sync:$('autoSync').checked
+  })?.then(j=>{ if(j){ toast(j.message||'已保存'); loadTime(); } });
+};
+$('timeSyncNow').onclick=()=>{
+  api('/api/time',{sync_now:true})?.then(j=>{
+    if(j){ toast('已请求立即校准…'); setTimeout(loadTime,2200); }
+  });
+};
+
+// ---- OLED 屏幕方向 / 熄屏 ----
+async function loadDisplay(){
+  const d = await api('/api/display'); if(!d) return;
+  displayInfo=d;
+  orient = d.orientation ?? 0;
+  setSeg('orientSeg','data-o',orient);
+  const sec = d.idle_timeout_sec ?? 30;
+  $('idleTimeout').value = Math.min(300, sec);
+  $('idleTimeoutVal').textContent = sec===0 ? '常亮' : (sec>=300 ? '300 秒+' : sec+' 秒');
+  if(!d.oled) $('displayTip').textContent='未检测到 OLED（或初始化失败），方向/熄屏设置不可用。';
+}
+function postDisplay(){
+  api('/api/display',{orientation:orient, idle_timeout_sec:+$('idleTimeout').value})
+    ?.then(j=>{ if(j){ toast('屏幕设置已应用'); loadDisplay(); } });
+}
+$('orientSeg').onclick=e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  orient=+b.dataset.o; setSeg('orientSeg','data-o',orient); postDisplay();
+};
+$('idleTimeout').oninput=e=>{
+  const v=+e.target.value;
+  $('idleTimeoutVal').textContent = v===0 ? '常亮' : (v>=300 ? '300 秒+' : v+' 秒');
+};
+$('displayApply').onclick=postDisplay;
+
+// ---- Home Assistant / MQTT ----
+async function loadMqtt(){
+  const m = await api('/api/mqtt'); if(!m) return;
+  if(!mqttLoaded){
+    $('mqttEnabled').checked = !!m.enabled;
+    $('mqttHost').value = m.host||'';
+    $('mqttPort').value = m.port||1883;
+    $('mqttUser').value = m.username||'';
+    $('mqttPrefix').value = m.discovery_prefix||'homeassistant';
+    $('mqttClient').value = m.client_id||'';
+    mqttLoaded = true;
+  }
+  const stMap = {disabled:'已禁用', connecting:'连接中…', connected:'已连接', error:'错误'};
+  let st = stMap[m.status] || m.status || '—';
+  if(m.status==='error' && m.last_error) st += '：'+m.last_error;
+  if(m.connected) st = '已连接';
+  $('mqttStatus').textContent = '状态：'+st + (m.password_set?' · 已设置密码':'');
+  $('mqttTopic').textContent = '主题前缀：'+(m.base_topic||'—')+' · 实体 '+(m.entities??'—')+
+    ' 个 · ClientID '+(m.resolved_client_id||'—');
+}
+$('mqttSave').onclick=()=>{
+  const body = {
+    enabled:$('mqttEnabled').checked,
+    host:$('mqttHost').value.trim(),
+    port:parseInt($('mqttPort').value,10)||1883,
+    username:$('mqttUser').value.trim(),
+    discovery_prefix:$('mqttPrefix').value.trim()||'homeassistant',
+    client_id:$('mqttClient').value.trim()
+  };
+  if($('mqttPass').value) body.password = $('mqttPass').value;
+  api('/api/mqtt',body)?.then(j=>{
+    if(j){ toast('MQTT 配置已应用'); $('mqttPass').value=''; mqttLoaded=false; loadMqtt(); }
+  });
 };
 
 // 启动时恢复上次保存的设备地址；无保存地址则按同源模式轮询

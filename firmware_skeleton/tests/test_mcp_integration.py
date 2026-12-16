@@ -155,6 +155,48 @@ def main() -> int:
     check("IsAxisBusy" in read(BOARD / "stepper_motor.cc"),
           "电机应按轴判断忙闲，允许水平/垂直并发")
 
+    # ---- 时间 / 屏幕 / MQTT 配置接口静态契约 ----
+    admin_cc = read(BOARD / "admin_server.cc")
+    admin_html = read(BOARD / "admin_page.html")
+    for route in ('"/api/time"', '"/api/display"', '"/api/mqtt"'):
+        check(admin_cc.count(route) >= 2, f"后台路由 {route} 应同时注册 GET 与 POST")
+    check("HandleTimeGet" in admin_cc and "HandleTimePost" in admin_cc,
+          "缺少时间校准时区接口实现")
+    check("HandleDisplayGet" in admin_cc and "HandleDisplayPost" in admin_cc,
+          "缺少 OLED 方向/熄屏接口实现")
+    check("HandleMqttGet" in admin_cc and "HandleMqttPost" in admin_cc,
+          "缺少 MQTT 配置接口实现")
+    check("TimeSync::GetInstance().Init()" in board_src,
+          "板级构造应初始化 TimeSync")
+    check("MossMqtt::GetInstance().Init()" in board_src,
+          "板级构造应初始化 MossMqtt")
+    check("time_logic::BuildPosixTz" in read(BOARD / "time_sync.cc"),
+          "TimeSync 应通过 POSIX TZ 应用时区")
+    check("IP_EVENT_STA_GOT_IP" in read(BOARD / "time_sync.cc"),
+          "TimeSync 应在拿到 IP 后启动 SNTP")
+    check("sntp_set_time_sync_notification_cb" in read(BOARD / "time_sync.cc"),
+          "TimeSync 应注册 SNTP 同步回调")
+    check("SetOrientation" in read(BOARD / "moss_oled_display.cc")
+          and "SetIdleTimeoutSec" in read(BOARD / "moss_oled_display.cc"),
+          "MossOledDisplay 应支持运行时方向与熄屏设置")
+    mqtt_cc = read(BOARD / "moss_mqtt.cc")
+    check("esp_mqtt_client_init" in mqtt_cc and "esp_mqtt_client_start" in mqtt_cc,
+          "MossMqtt 应使用 esp-mqtt 客户端")
+    check("MQTT_EVENT_DATA" in mqtt_cc and "PublishDiscovery" in mqtt_cc,
+          "MossMqtt 应处理下行命令并发布 HA Discovery")
+    for dom in ('id="tzSelect"', 'id="ntpServer"', 'id="autoSync"',
+                'id="timeSave"', 'id="timeSyncNow"',
+                'id="orientSeg"', 'id="idleTimeout"', 'id="displayApply"',
+                'id="mqttEnabled"', 'id="mqttHost"', 'id="mqttPort"',
+                'id="mqttPass"', 'id="mqttPrefix"', 'id="mqttSave"'):
+        check(dom in admin_html, f"后台页面缺少控件 {dom}")
+    # 文档同步
+    wiki = ROOT.parent / "wiki"
+    rest_md = read(wiki / "REST-API.md")
+    for ep in ("/api/time", "/api/display", "/api/mqtt"):
+        check(ep in rest_md, f"wiki/REST-API.md 缺少 {ep} 说明")
+    check((wiki / "Home-Assistant.md").exists(), "缺少 Home Assistant 接入文档")
+
     if failures:
         print("[FAIL] MCP 集成契约测试：")
         for f in failures:

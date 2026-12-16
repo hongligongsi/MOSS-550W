@@ -388,6 +388,117 @@ curl -X POST http://moss-admin.local:8080/api/led \
 
 ---
 
+## GET / POST /api/time
+
+设备时间、时区与 NTP 配置。
+
+**GET /api/time** 返回：
+
+```json
+{
+  "ok": true,
+  "synced": true,
+  "epoch": 1797444000,
+  "local_time": "2026-12-17 02:00:00",
+  "tz_offset_min": 480,
+  "ntp_server": "ntp.aliyun.com",
+  "auto_sync": true
+}
+```
+
+- `synced`：系统时间是否已有效（> 2020-09-13；未对时 OLED 显示 `--:--`）；
+- `epoch`：UTC 秒；`local_time`：按当前时区格式化；
+- `tz_offset_min`：相对 UTC 的分钟偏移，默认 `480`（UTC+8），范围 `-720..840`；
+- `ntp_server`：默认 `ntp.aliyun.com`（字母数字 `. - _`，1..63 字符）；
+- `auto_sync`：联网拿到 IP 后是否自动启动 SNTP（每小时重同步）。
+
+**POST /api/time**（需要登录 + CSRF 头，任意字段缺省保持原值）：
+
+```json
+{ "tz_offset_min": 480, "ntp_server": "ntp.aliyun.com", "auto_sync": true, "sync_now": true }
+```
+
+- `sync_now: true` 立即向 NTP 服务器同步一次（不受 `auto_sync=false` 限制）；
+- 时区修改立即 `setenv("TZ") + tzset()` 生效并持久化到 NVS（`moss_time`）；
+- 小智 OTA 的 `server_time` 仍会写入 UTC 时间（已由时区统一转本地，不叠加双重偏移）。
+
+## GET / POST /api/display
+
+OLED 方向与无操作熄屏设置。
+
+**GET /api/display** 返回：
+
+```json
+{
+  "ok": true,
+  "oled": true,
+  "orientation": 0,
+  "orientation_name": "normal",
+  "idle_timeout_sec": 30,
+  "screen_on": true
+}
+```
+
+- `orientation`：`0` 正常、`1` 180° 翻转、`2` 左右镜像、`3` 上下镜像（SSD1306 仅支持镜像/翻转，不支持 90° 旋转）；
+- `idle_timeout_sec`：`0` 表示常亮，否则 `5..3600` 秒，默认 `30`；
+- `oled=false` 表示 OLED 初始化失败（降级为 NoDisplay），此时写操作返回 `503`。
+
+**POST /api/display**（可只传一个字段）：
+
+```json
+{ "orientation": 1, "idle_timeout_sec": 60 }
+```
+
+修改立即写 SSD1306（`esp_lcd_panel_mirror` + 强制整屏重刷）并持久化到 NVS（`moss_disp`）。
+
+## GET / POST /api/mqtt
+
+MQTT / Home Assistant Discovery 配置与状态。
+
+**GET /api/mqtt** 返回：
+
+```json
+{
+  "ok": true,
+  "enabled": true,
+  "host": "192.168.1.10",
+  "port": 1883,
+  "username": "moss",
+  "password_set": true,
+  "client_id": "",
+  "resolved_client_id": "moss550w-a1b2c3",
+  "discovery_prefix": "homeassistant",
+  "connected": true,
+  "status": "connected",
+  "last_error": "",
+  "base_topic": "moss550w_a1b2c3",
+  "entities": 16
+}
+```
+
+- `status`：`disabled` / `connecting` / `connected` / `error`；错误原因见 `last_error`；
+- 密码只返回 `password_set`，不会回显原文；
+- `base_topic` 由 MAC 后 3 字节生成；`entities` 为自动发现的实体数量（详见 [Home Assistant 接入](Home-Assistant)）。
+
+**POST /api/mqtt**（任意字段缺省保持原值；`password` 省略即保持旧密码）：
+
+```json
+{
+  "enabled": true,
+  "host": "192.168.1.10",
+  "port": 1883,
+  "username": "moss",
+  "password": "secret",
+  "client_id": "",
+  "discovery_prefix": "homeassistant"
+}
+```
+
+- `host` 只填主机名/IP（不含 `mqtt://` 与端口）；端口 `1..65535`；
+- `client_id` 留空自动生成，非空仅允许字母数字 `_ -`（≤32 字符）；
+- `discovery_prefix` 默认 `homeassistant`，允许字母数字 `_ - /`（≤32 字符）；
+- 保存后持久化到 NVS（`moss_mqtt`），后台 worker 任务自动重连，无需重启设备。
+
 ## 错误码约定
 
 MCP 工具返回统一以 `[E_XXX]` 开头，便于日志与自动化测试识别：

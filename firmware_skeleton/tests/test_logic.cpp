@@ -18,6 +18,7 @@
 #include "../main/boards/esp-550w/net_lan.h"
 #include "../main/boards/esp-550w/config_validate.h"
 #include "../main/boards/esp-550w/mcp_logic.h"
+#include "../main/boards/esp-550w/net_config_logic.h"
 #include "../main/boards/esp-550w/mcp_tools/mcp_error.h"
 
 namespace {
@@ -238,6 +239,77 @@ void TestMcpLogic() {
     CHECK(std::string(mcp_err::DefaultHint(mcp_err::kNotFound)).find("预设") != std::string::npos);
 }
 
+void TestNetConfigLogic() {
+    // 时区 / NTP
+    CHECK(time_logic::IsValidTzOffset(-720));
+    CHECK(time_logic::IsValidTzOffset(840));
+    CHECK(time_logic::IsValidTzOffset(480));
+    CHECK(!time_logic::IsValidTzOffset(-721));
+    CHECK(!time_logic::IsValidTzOffset(841));
+    CHECK(time_logic::BuildPosixTz(480) == "UTC-8");
+    CHECK(time_logic::BuildPosixTz(-300) == "UTC+5");
+    CHECK(time_logic::BuildPosixTz(330) == "UTC-5:30");
+    CHECK(time_logic::BuildPosixTz(0) == "UTC0");
+    CHECK(time_logic::IsValidNtpServer("ntp.aliyun.com"));
+    CHECK(time_logic::IsValidNtpServer("192.168.1.1"));
+    CHECK(!time_logic::IsValidNtpServer(""));
+    CHECK(!time_logic::IsValidNtpServer("bad host"));
+    CHECK(!time_logic::IsValidNtpServer("http://ntp.aliyun.com"));
+    CHECK(!time_logic::IsValidNtpServer("-bad"));
+    CHECK(!time_logic::IsValidNtpServer(std::string(64, 'a')));
+
+    // OLED 方向 / 熄屏
+    CHECK(display_logic::IsValidOrientation(0));
+    CHECK(display_logic::IsValidOrientation(3));
+    CHECK(!display_logic::IsValidOrientation(4));
+    CHECK(display_logic::IsValidIdleTimeout(0));
+    CHECK(display_logic::IsValidIdleTimeout(5));
+    CHECK(display_logic::IsValidIdleTimeout(3600));
+    CHECK(!display_logic::IsValidIdleTimeout(4));
+    CHECK(!display_logic::IsValidIdleTimeout(3601));
+    bool mx = true, my = true;
+    display_logic::OrientationToMirror(0, mx, my);
+    CHECK(!mx && !my);
+    display_logic::OrientationToMirror(1, mx, my);
+    CHECK(mx && my);
+    display_logic::OrientationToMirror(2, mx, my);
+    CHECK(mx && !my);
+    display_logic::OrientationToMirror(3, mx, my);
+    CHECK(!mx && my);
+    CHECK(display_logic::MirrorToOrientation(true, true) == 1);
+    CHECK(display_logic::MirrorToOrientation(true, false) == 2);
+    CHECK(display_logic::MirrorToOrientation(false, true) == 3);
+    CHECK(display_logic::MirrorToOrientation(false, false) == 0);
+
+    // MQTT 配置校验与节点名
+    CHECK(mqtt_logic::IsValidHost("192.168.1.10"));
+    CHECK(mqtt_logic::IsValidHost("broker.local"));
+    CHECK(!mqtt_logic::IsValidHost("mqtt://192.168.1.10"));
+    CHECK(!mqtt_logic::IsValidHost("bad host"));
+    CHECK(!mqtt_logic::IsValidHost(std::string(65, 'a')));
+    CHECK(mqtt_logic::IsValidPort(1883));
+    CHECK(mqtt_logic::IsValidPort(1));
+    CHECK(mqtt_logic::IsValidPort(65535));
+    CHECK(!mqtt_logic::IsValidPort(0));
+    CHECK(!mqtt_logic::IsValidPort(65536));
+    CHECK(mqtt_logic::IsValidClientId(""));
+    CHECK(mqtt_logic::IsValidClientId("moss550w-a1b2c3"));
+    CHECK(!mqtt_logic::IsValidClientId("bad client"));
+    CHECK(mqtt_logic::IsValidDiscoveryPrefix("homeassistant"));
+    CHECK(mqtt_logic::IsValidDiscoveryPrefix("home/assistant"));
+    CHECK(!mqtt_logic::IsValidDiscoveryPrefix(""));
+    CHECK(!mqtt_logic::IsValidDiscoveryPrefix("/home"));
+    CHECK(!mqtt_logic::IsValidDiscoveryPrefix("home/"));
+    CHECK(!mqtt_logic::IsValidDiscoveryPrefix("ho me"));
+    CHECK(mqtt_logic::IsValidUsername("user"));
+    CHECK(!mqtt_logic::IsValidUsername(std::string(33, 'u')));
+    CHECK(mqtt_logic::IsValidPassword("p@ss word"));
+    CHECK(!mqtt_logic::IsValidPassword("line\nbreak"));
+    const uint8_t mac[6] = {0xaa, 0xbb, 0x11, 0x22, 0x33, 0x44};
+    CHECK(mqtt_logic::BaseTopic(mac) == "moss550w_223344");
+    CHECK(mqtt_logic::DefaultClientId(mac) == "moss550w-223344");
+}
+
 }  // namespace
 
 int main() {
@@ -247,6 +319,7 @@ int main() {
     TestNetLan();
     TestConfigValidate();
     TestMcpLogic();
+    TestNetConfigLogic();
 
     if (g_failures == 0) {
         std::cout << "ALL TESTS PASSED\n";

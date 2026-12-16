@@ -41,6 +41,20 @@ public:
     void SetPowerSaveMode(bool on) override;
     bool IsMonochrome() const override { return true; }
 
+    // ---- 运行时屏幕设置（后台 /api/display 调用，NVS 持久化）----
+    // 返回当前活跃实例；OLED 初始化失败（NoDisplay）时为 nullptr
+    static MossOledDisplay* GetActive();
+
+    // 方向：0 正常 / 1 180°翻转 / 2 左右镜像 / 3 上下镜像（见 net_config_logic.h）
+    int GetOrientation() const;
+    void SetOrientation(int mode);      // 立即写 SSD1306 并保存 NVS
+
+    // 无操作熄屏秒数：0=常亮；5..3600 有效；默认 30
+    int GetIdleTimeoutSec() const;
+    void SetIdleTimeoutSec(int sec);    // 立即生效并保存 NVS，同时唤醒一次屏幕
+
+    bool IsScreenOn() const;
+
 private:
     // Display 基类要求：外部若用 DisplayLockGuard 也会走这里
     bool Lock(int timeout_ms = 0) override;
@@ -68,6 +82,11 @@ private:
     void RenderEyesLocked(Mood mood, int64_t now_ms);
     void RenderIconBatteryLocked(int x, int y, int percent);
     void FlushLocked();
+
+    // ---- 屏幕设置（调用前须持 mutex_）----
+    void LoadSettingsLocked();
+    void SaveSettingsLocked();
+    void ApplyOrientationLocked();
 
     // ---- 帧缓冲与绘图原语（1bpp，SSD1306 页格式：fb[page][x]，bit0=顶部行）----
     void Clear();
@@ -102,6 +121,10 @@ private:
     bool last_has_target_ = false;
     bool last_alert_ = false;
     std::string emotion_;
+
+    // ---- 屏幕设置（NVS: moss_disp）----
+    int orientation_ = 0;        // 0 正常 / 1 180° / 2 左右镜像 / 3 上下镜像
+    int idle_timeout_sec_ = 30;  // 0 = 常亮不熄屏
 
     // ---- 信息缓存 ----
     int64_t next_info_ms_ = 0;

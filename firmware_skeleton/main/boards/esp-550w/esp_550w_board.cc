@@ -17,6 +17,8 @@
 #include "person_track.h"
 #include "board_info.h"
 #include "power_manager.h"
+#include "time_sync.h"
+#include "moss_mqtt.h"
 #include "mcp_tools/mcp_stepper.h"
 #include "mcp_tools/mcp_skyeye.h"
 #include "mcp_tools/mcp_local_ota.h"
@@ -201,6 +203,8 @@ void Esp550wBoard::InitializeMcpTools() {
 Esp550wBoard::Esp550wBoard() {
     // 启动先做板级配置校验（引脚冲突/灯链数量），失败只告警不阻断启动
     ValidateAndLogBoardConfig();
+    // 时区/SNTP 配置先加载：OLED 时间、日志本地时间都依赖 TZ
+    TimeSync::GetInstance().Init();
     InitializeI2c();
     InitializeSsd1306Display();
     InitializeCamera();
@@ -208,6 +212,8 @@ Esp550wBoard::Esp550wBoard() {
     InitializeAdminServer();  // 后台管理界面（:8080）
     InitializeButtons();
     InitializeMcpTools();
+    // MQTT / Home Assistant Discovery：此时灯链、摄像头、追踪均已初始化
+    MossMqtt::GetInstance().Init();
 
     // 开机确认：若当前运行的是刚 OTA 升级上来、尚未确认的固件，
     // 标记为有效并取消 bootloader 的自动回滚（失败不影响运行）。

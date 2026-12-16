@@ -13,11 +13,14 @@
 #include "board.h"
 #include "person_track.h"
 #include "config.h"
+#include "net_config_logic.h"
 
 #include <esp_log.h>
 #include <esp_netif.h>
+#include <nvs.h>
 #include <time.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -25,7 +28,10 @@
 #define TAG "MossOled"
 
 namespace {
-constexpr int64_t kIdleSleepMs = 30000;   // 无操作 30s 熄屏
+constexpr const char* kDisplayNvsNs = "moss_disp";
+constexpr const char* kKeyOrient = "orient";
+constexpr const char* kKeyIdleSec = "idle_sec";
+std::atomic<MossOledDisplay*> g_active_oled{nullptr};
 constexpr int kWidth = 128;
 constexpr int kHeight = 64;
 
@@ -117,14 +123,20 @@ MossOledDisplay::MossOledDisplay(esp_lcd_panel_io_handle_t panel_io,
     : panel_io_(panel_io), panel_(panel) {
     width_ = width;
     height_ = height;
+    orientation_ = display_logic::MirrorToOrientation(mirror_x, mirror_y);
+    idle_timeout_sec_ = display_logic::kDefaultIdleSec;
+    // NVS 中保存过用户设置时覆盖出厂默认（后台可调方向与熄屏时间）
+    LoadSettingsLocked();
     if (panel_ != nullptr) {
-        // 硬件镜像（SSD1306 段重映射/COM 扫描方向）；板型默认均 false
-        esp_lcd_panel_mirror(panel_, mirror_x, mirror_y);
+        ApplyOrientationLocked();   // 硬件镜像（SSD1306 段重映射/COM 扫描方向）
     }
     last_activity_ms_ = esp_timer_get_time() / 1000;
+    g_active_oled.store(this, std::memory_order_release);
 }
 
 MossOledDisplay::~MossOledDisplay() {
+    MossOledDisplay* expected = this;
+    g_active_oled.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
     if (timer_ != nullptr) {
         esp_timer_stop(timer_);
         esp_timer_delete(timer_);
@@ -176,11 +188,97 @@ void MossOledDisplay::SetupUI() {
     };
     if (esp_timer_create(&args, &timer_) == ESP_OK) {
         esp_timer_start_periodic(timer_, 100 * 1000);   // 10Hz
-        ESP_LOGI(TAG, "MOSS OLED UI started (128x64, 10Hz, idle-off %llds)",
-                 (long long)(kIdleSleepMs / 1000));
+        ESP_LOGI(TAG, "MOSS OLED UI started (128x64, 10Hz, orient=%d, idle-off %ds)",
+                 orientation_, idle_timeout_sec_);
     } else {
         ESP_LOGE(TAG, "Failed to create OLED timer");
     }
+}
+
+// ============================================================================
+// 运行时屏幕设置（后台 /api/display）
+// ============================================================================
+MossOledDisplay* MossOledDisplay::GetActive() {
+    return g_active_oled.load(std::memory_order_acquire);
+}
+
+void MossOledDisplay::LoadSettingsLocked() {
+    nvs_handle_t handle;
+    if (nvs_open(kDisplayNvsNs, NVS_READONLY, &handle) != ESP_OK) return;
+    uint8_t mode = 0;
+    if (nvs_get_u8(handle, kKeyOrient, &mode) == ESP_OK &&
+        display_logic::IsValidOrientation(static_cast<int>(mode))) {
+        orientation_ = static_cast<int>(mode);
+    }
+    int32_t idle = display_logic::kDefaultIdleSec;
+    if (nvs_get_i32(handle, kKeyIdleSec, &idle) == ESP_OK &&
+        display_logic::IsValidIdleTimeout(static_cast<int>(idle))) {
+        idle_timeout_sec_ = static_cast<int>(idle);
+    }
+    nvs_close(handle);
+}
+
+void MossOledDisplay::SaveSettingsLocked() {
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(kDisplayNvsNs, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "display nvs open failed: %s", esp_err_to_name(err));
+        return;
+    }
+    err = nvs_set_u8(handle, kKeyOrient, static_cast<uint8_t>(orientation_));
+    if (err == ESP_OK) err = nvs_set_i32(handle, kKeyIdleSec, idle_timeout_sec_);
+    if (err == ESP_OK) err = nvs_commit(handle);
+    nvs_close(handle);
+    if (err != ESP_OK) ESP_LOGW(TAG, "display nvs save failed: %s", esp_err_to_name(err));
+}
+
+void MossOledDisplay::ApplyOrientationLocked() {
+    if (panel_ == nullptr) return;
+    bool mx = false, my = false;
+    display_logic::OrientationToMirror(orientation_, mx, my);
+    esp_lcd_panel_mirror(panel_, mx, my);
+    // 强制整屏重刷（旧帧缓存对应旧方向），并请求点亮
+    has_last_fb_ = false;
+    wake_requested_ = true;
+    dirty_ = true;
+    last_activity_ms_ = esp_timer_get_time() / 1000;
+}
+
+int MossOledDisplay::GetOrientation() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return orientation_;
+}
+
+void MossOledDisplay::SetOrientation(int mode) {
+    if (!display_logic::IsValidOrientation(mode)) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (orientation_ == mode) return;
+    orientation_ = mode;
+    ApplyOrientationLocked();
+    SaveSettingsLocked();
+    ESP_LOGI(TAG, "OLED orientation -> %d (%s)", mode,
+             display_logic::OrientationName(mode));
+}
+
+int MossOledDisplay::GetIdleTimeoutSec() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return idle_timeout_sec_;
+}
+
+void MossOledDisplay::SetIdleTimeoutSec(int sec) {
+    if (!display_logic::IsValidIdleTimeout(sec)) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    idle_timeout_sec_ = sec;
+    SaveSettingsLocked();
+    // 重新点亮一次，方便用户确认设置已生效
+    TouchLocked("display_setting");
+    dirty_ = true;
+    ESP_LOGI(TAG, "OLED idle timeout -> %ds", sec);
+}
+
+bool MossOledDisplay::IsScreenOn() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return screen_on_;
 }
 
 void MossOledDisplay::TouchLocked(const char* reason) {
@@ -409,12 +507,13 @@ void MossOledDisplay::OnTimer() {
         dirty_ = true;
     }
 
-    // 空闲 30s 熄屏：仅在待机表情（无追踪/无告警/无对话）时生效
-    if (screen_on_ && mood == Mood::Idle &&
-        now_ms - last_activity_ms_ >= kIdleSleepMs) {
+    // 空闲熄屏：仅在待机表情（无追踪/无告警/无对话）时生效；idle_timeout_sec_=0 常亮
+    const int64_t idle_ms = static_cast<int64_t>(idle_timeout_sec_) * 1000;
+    if (idle_timeout_sec_ > 0 && screen_on_ && mood == Mood::Idle &&
+        now_ms - last_activity_ms_ >= idle_ms) {
         screen_on_ = false;
         esp_lcd_panel_disp_on_off(panel_, false);
-        ESP_LOGI(TAG, "OLED idle %ds -> screen off", static_cast<int>(kIdleSleepMs / 1000));
+        ESP_LOGI(TAG, "OLED idle %ds -> screen off", idle_timeout_sec_);
         return;
     }
 
