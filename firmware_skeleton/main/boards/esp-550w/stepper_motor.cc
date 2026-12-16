@@ -13,10 +13,16 @@
 //       长时间旋转不再阻塞 MCP 回调线程（原骨架 vTaskDelay 同步循环已移除）。
 // ============================================================================
 #include "stepper_motor.h"
+#include "motor_logic.h"
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <nvs_flash.h>
 #include <nvs.h>
+#include <cJSON.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
 
 #define TAG "StepperMotor"
 
@@ -331,6 +337,176 @@ void StepperMotor::SaveAsWake(Axis axis) {
     wake_angle_[(axis == Axis::Vertical) ? 1 : 0] =
         current_angle_[(axis == Axis::Vertical) ? 1 : 0];
     SaveToNvs();
+}
+
+// ============================================================================
+// 姿态预设（NVS 键 preset_0..preset_7，每个 blob = PresetRecord）
+// ============================================================================
+namespace {
+struct PresetRecord {
+    char name[16];
+    float h;
+    float v;
+};
+
+bool LoadPresetRecords(PresetRecord out[], int& count) {
+    count = 0;
+    nvs_handle_t h;
+    if (nvs_open("moss_motor", NVS_READONLY, &h) != ESP_OK) return true;  // 无预设
+    for (int i = 0; i < StepperMotor::kMaxPresets; ++i) {
+        char key[16];
+        snprintf(key, sizeof(key), "preset_%d", i);
+        PresetRecord rec{};
+        size_t len = sizeof(rec);
+        if (nvs_get_blob(h, key, &rec, &len) == ESP_OK &&
+            len == sizeof(rec) && rec.name[0] != '\0') {
+            if (count < StepperMotor::kMaxPresets) out[count++] = rec;
+        }
+    }
+    nvs_close(h);
+    return true;
+}
+
+bool StorePresetRecords(const PresetRecord recs[], int count) {
+    nvs_handle_t h;
+    if (nvs_open("moss_motor", NVS_READWRITE, &h) != ESP_OK) return false;
+    for (int i = 0; i < StepperMotor::kMaxPresets; ++i) {
+        char key[16];
+        snprintf(key, sizeof(key), "preset_%d", i);
+        if (i < count) nvs_set_blob(h, key, &recs[i], sizeof(PresetRecord));
+        else nvs_erase_key(h, key);
+    }
+    esp_err_t err = nvs_commit(h);
+    nvs_close(h);
+    return err == ESP_OK;
+}
+
+void CopyPresetName(char dst[16], const std::string& name) {
+    size_t n = name.size();
+    if (n > 15) n = 15;
+    if (n > 0) std::memcpy(dst, name.data(), n);
+    dst[n] = '\0';
+}
+}  // namespace
+
+bool StepperMotor::RotateToAngles(float target_h, float target_v) {
+    if (IsBusy()) {
+        ESP_LOGW(TAG, "有电机正忙，请稍后再试");
+        return false;
+    }
+    if (rpm_ < 1 || rpm_ > 15) return false;
+
+    const uint32_t interval_us = motor_logic::StepIntervalUs(rpm_);
+    bool any_started = false;
+    for (int axis = 0; axis < 2; ++axis) {
+        const float target = (axis == 0) ? target_h : target_v;
+        const float delta = target - current_angle_[axis];
+        // 按 motor_logic 的每圈 4096 拍换算
+        int steps = static_cast<int>(std::fabs(delta) * 4096.0f / 360.0f + 0.5f);
+        if (steps <= 0) continue;
+        auto& ctx = g_step_ctx[axis];
+        ctx.remaining_steps = steps;
+        ctx.total_steps = steps;
+        ctx.direction = delta >= 0.0f ? 1 : -1;
+        ctx.phase_idx = 0;
+        ctx.save_on_done = true;
+        running_[axis] = true;
+        if (step_timer_[axis] != nullptr) {
+            esp_err_t rc = esp_timer_start_periodic(step_timer_[axis], interval_us);
+            if (rc != ESP_OK) {
+                ESP_LOGE(TAG, "esp_timer_start_periodic failed: 0x%x, axis=%d", rc, axis);
+                running_[axis] = false;
+                ctx.remaining_steps = 0;
+            } else {
+                any_started = true;
+            }
+        }
+    }
+    return any_started;
+}
+
+bool StepperMotor::SavePreset(const std::string& name) {
+    if (name.empty() || name.size() > 15) return false;
+    PresetRecord recs[StepperMotor::kMaxPresets];
+    int count = 0;
+    LoadPresetRecords(recs, count);
+
+    int found = -1;
+    for (int i = 0; i < count; ++i) {
+        if (std::strcmp(recs[i].name, name.c_str()) == 0) { found = i; break; }
+    }
+    if (found < 0) {
+        if (count >= StepperMotor::kMaxPresets) return false;
+        found = count++;
+        std::memset(&recs[found], 0, sizeof(PresetRecord));
+        CopyPresetName(recs[found].name, name);
+    }
+    recs[found].h = current_angle_[0];
+    recs[found].v = current_angle_[1];
+    bool ok = StorePresetRecords(recs, count);
+    if (ok) {
+        ESP_LOGI(TAG, "preset '%s' saved (H=%.1f V=%.1f)", name.c_str(),
+                 current_angle_[0], current_angle_[1]);
+    }
+    return ok;
+}
+
+bool StepperMotor::DeletePreset(const std::string& name) {
+    PresetRecord recs[StepperMotor::kMaxPresets];
+    int count = 0;
+    LoadPresetRecords(recs, count);
+
+    PresetRecord kept[StepperMotor::kMaxPresets];
+    int kept_count = 0;
+    bool removed = false;
+    for (int i = 0; i < count; ++i) {
+        if (std::strcmp(recs[i].name, name.c_str()) == 0) {
+            removed = true;
+            continue;
+        }
+        if (kept_count < StepperMotor::kMaxPresets) kept[kept_count++] = recs[i];
+    }
+    if (!removed) return false;
+    return StorePresetRecords(kept, kept_count);
+}
+
+bool StepperMotor::ApplyPreset(const std::string& name, std::string& error) {
+    PresetRecord recs[StepperMotor::kMaxPresets];
+    int count = 0;
+    LoadPresetRecords(recs, count);
+    for (int i = 0; i < count; ++i) {
+        if (std::strcmp(recs[i].name, name.c_str()) != 0) continue;
+        if (IsBusy()) {
+            error = "有电机正忙，请稍后再试";
+            return false;
+        }
+        if (!RotateToAngles(recs[i].h, recs[i].v)) {
+            error = "已在预设姿态附近或启动失败";
+            return false;
+        }
+        return true;
+    }
+    error = "未找到该预设";
+    return false;
+}
+
+std::string StepperMotor::ListPresetsJson() const {
+    PresetRecord recs[StepperMotor::kMaxPresets];
+    int count = 0;
+    LoadPresetRecords(recs, count);
+    cJSON* arr = cJSON_CreateArray();
+    for (int i = 0; i < count; ++i) {
+        cJSON* item = cJSON_CreateObject();
+        cJSON_AddStringToObject(item, "name", recs[i].name);
+        cJSON_AddNumberToObject(item, "horizontal", recs[i].h);
+        cJSON_AddNumberToObject(item, "vertical", recs[i].v);
+        cJSON_AddItemToArray(arr, item);
+    }
+    char* text = cJSON_PrintUnformatted(arr);
+    cJSON_Delete(arr);
+    std::string out = text != nullptr ? text : "[]";
+    if (text != nullptr) cJSON_free(text);
+    return out;
 }
 
 StepperMotor::~StepperMotor() {

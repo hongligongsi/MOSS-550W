@@ -12,14 +12,20 @@
 #include "mcp_local_ota.h"
 #include "mcp_server.h"
 #include "mcp_skyeye.h"
+#include "mcp_error.h"
+#include "../mcp_log.h"
 #include "../config.h"   // 统一版本定义 FW_VERSION / ESP550W_HW_VERSION
+#include "../ota_logic.h"
+#include "../action_guard.h"
 
 #include <esp_log.h>
 #include <esp_http_server.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
+#include <esp_app_format.h>
 #include <esp_system.h>
 #include <esp_netif.h>
+#include <mbedtls/sha256.h>
 // ESP-IDF v6 已移除独立 mdns 组件：默认关闭，用 IP 访问；定义 CONFIG_ESP_550W_HAS_LEGACY_MDNS=1 可启用
 #if defined(CONFIG_ESP_550W_HAS_LEGACY_MDNS)
 #include <mdns.h>
@@ -28,6 +34,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <algorithm>
 #include <cstring>
 #include <cstdlib>
 #include <string>
@@ -42,9 +49,9 @@ extern "C" const char* GetRestrictedReason();
 
 namespace {
 
-// 当前固件元数据（编译时自动注入，若无则为占位值）
+// 当前固件元数据（编译时自动注入，若无则用 config.h 的统一常量）
 #ifndef FW_PROJECT_NAME
-#define FW_PROJECT_NAME "MOSS-550W"
+#define FW_PROJECT_NAME OTA_PROJECT_NAME
 #endif
 #ifndef FW_VERSION
 #define FW_VERSION "2.1"
@@ -90,6 +97,7 @@ h1{font-size:20px;margin:0 0 4px;color:#00c8ff}
 <div class="info" id="fwInfo">加载当前固件信息…</div>
 <label class="drop" for="file" id="drop">📦 点击或拖拽选择固件 .bin 文件<input type="file" id="file" accept=".bin"></label>
 <button class="btn" id="up" disabled>上传更新</button>
+<button class="btn danger" id="rb" style="display:none;margin-top:10px" disabled>回滚到上一版本</button>
 <div class="bar"><i id="prg"></i></div>
 <div class="msg" id="msg"></div>
 </div>
@@ -104,19 +112,29 @@ f.addEventListener('change',()=>{file=f.files[0];drop.textContent='📦 '+file.n
 fetch('/Now').then(r=>r.json()).then(d=>{
   $('fwInfo').innerHTML=`<p>当前分区: <b>${d.ota_slot||'?'}</b> · 偏移 0x${(d.address||0).toString(16)}</p>`+
     `<p>固件名称: <b>${d.project_name||'?'}</b>　版本: <b>${d.version||'?'}</b></p>`+
-    `<p>编译时间: ${d.date||'?'} ${d.time||'?'}</p>`;
+    `<p>编译时间: ${d.date||'?'} ${d.time||'?'}</p>`+
+    `<p>通道: <b>${d.channel||'?'}</b> · 目标分区容量: ${Math.round((d.target_size||0)/1024)} KB</p>`;
+  if(d.rollback_available){ $('rb').style.display='block'; $('rb').disabled=false; }
 }).catch(()=>$('fwInfo').innerHTML='<p style="color:#ff4d6a">⚠ 无法读取固件信息，请确认设备正常运行</p>');
+function poke(){const iv=setInterval(()=>{fetch('/status').then(r=>{if(r.ok)return;clearInterval(iv);show('🔄 设备已重启，页面即将刷新…','ok');setTimeout(()=>location.reload(true),2000);}).catch(()=>{clearInterval(iv);show('🔄 设备已重启…','ok');setTimeout(()=>location.reload(true),2000);})},1500);}
+$('rb').onclick=()=>{
+  if(!confirm('确定回滚到上一版本？设备将重启。'))return;
+  $('rb').disabled=true;
+  fetch('/rollback',{method:'POST'}).then(r=>r.json()).then(d=>{ show(d.ok?'🔄 正在回滚，设备即将重启…':'❌ '+(d.message||'回滚不可用'), d.ok?'ok':'err'); if(d.ok) poke(); else $('rb').disabled=false; })
+    .catch(()=>show('❌ 网络错误','err'));
+};
 $('up').onclick=()=>{
   if(!file)return;
   $('up').disabled=true;const x=new XMLHttpRequest();
+  // 上传期间轮询设备端 /status，展示设备真实写入进度（ota_percent）
+  const progPoll=setInterval(()=>{fetch('/status').then(r=>r.json()).then(s=>{if(s.ota_active){$('prg').style.width=(s.ota_percent||0)+'%';show('设备写入中 '+s.ota_percent+'%（'+Math.round((s.ota_written||0)/1024)+' / '+Math.round((s.ota_total||0)/1024)+' KB）','ok');}}).catch(()=>{});},400);
   x.open('POST','/upload',true);
-  x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);$('prg').style.width=p+'%';}};
-  x.onload=()=>{try{const d=JSON.parse(x.responseText);if(x.status===200){show('✅ '+d.message+'　等待设备重启…','ok');poke();}else show('❌ 上传失败 ('+x.status+')','err');}catch(e){show('❌ 解析响应失败','err');}$('up').disabled=false;};
-  x.onerror=()=>show('❌ 网络错误','err');
+  x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);if(!$('prg').style.width||parseInt($('prg').style.width)<=p)$('prg').style.width=p+'%';}};
+  x.onload=()=>{clearInterval(progPoll);try{const d=JSON.parse(x.responseText);if(x.status===200){show('✅ '+d.message+'　等待设备重启…','ok');poke();}else show('❌ 上传失败 ('+x.status+') '+(d.message||x.responseText||''),'err');}catch(e){show('❌ 解析响应失败 ('+x.status+')','err');}$('up').disabled=false;};
+  x.onerror=()=>{clearInterval(progPoll);show('❌ 网络错误','err');};
   x.send(file);
 };
 function show(m,t){$('msg').textContent=m;$('msg').className='msg '+t}
-function poke(){const iv=setInterval(()=>{fetch('/status').then(r=>{if(r.ok)return;clearInterval(iv);show('🔄 设备已重启，页面即将刷新…','ok');setTimeout(()=>location.reload(true),2000);}).catch(()=>{clearInterval(iv);show('🔄 设备已重启…','ok');setTimeout(()=>location.reload(true),2000);})},1500);}
 </script></body></html>)OTA_HTML";
 
 // OTA 运行时状态
@@ -125,13 +143,45 @@ struct OtaCtx {
     bool running = false;               // 服务是否启动
     bool mdns_added = false;            // mDNS 服务是否注册成功
     esp_ota_handle_t ota_handle = 0;  // 当前 OTA 写入句柄（0=空闲；IDF v6 起为 uint32_t）
-    bool ota_active = false;            // 是否正在执行 OTA 写入
-    size_t ota_total = 0;               // 当前 OTA 固件总大小（字节）
-    size_t ota_written = 0;             // 已写入字节数
+    volatile bool ota_active = false;   // 是否正在执行 OTA 写入
+    volatile size_t ota_total = 0;      // 当前 OTA 固件总大小（字节）
+    volatile size_t ota_written = 0;    // 已写入字节数
     std::string ota_slot_name;          // 目标 OTA 分区名（ota_0 / ota_1）
+    std::string last_error;             // 最近一次失败原因（供 /status 查询）
+    std::string last_version;           // 最近一次成功上传的固件版本
 };
 
 OtaCtx g_ctx;
+
+// ---------------------------------------------------------------------------
+// 读取可选请求头（不存在时返回 false）
+// ---------------------------------------------------------------------------
+bool GetHeaderValue(httpd_req_t* req, const char* key, std::string& out) {
+    char buf[96];
+    if (httpd_req_get_hdr_value_str(req, key, buf, sizeof(buf)) != ESP_OK) return false;
+    buf[sizeof(buf) - 1] = '\0';
+    out = buf;
+    return true;
+}
+
+// 从请求体精确读取 len 字节（对超时重试；连接中断返回 false）
+bool RecvExact(httpd_req_t* req, char* buf, size_t len) {
+    size_t got_total = 0;
+    while (got_total < len) {
+        int got = httpd_req_recv(req, buf + got_total, len - got_total);
+        if (got == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (got <= 0) return false;
+        got_total += static_cast<size_t>(got);
+    }
+    return true;
+}
+
+// 当前运行固件版本（优先取应用描述符，回退编译宏）
+std::string RunningVersion() {
+    const esp_app_desc_t* desc = esp_app_get_description();
+    if (desc != nullptr && desc->version[0] != '\0') return std::string(desc->version);
+    return std::string(FW_VERSION);
+}
 
 // ---------------------------------------------------------------------------
 // 工具：统一 JSON 响应（复用 admin_server 模式）
@@ -194,20 +244,48 @@ esp_err_t HandleNow(httpd_req_t* req) {
         cJSON_AddStringToObject(root, "next_slot", t);
     }
     cJSON_AddStringToObject(root, "project_name", FW_PROJECT_NAME);
-    cJSON_AddStringToObject(root, "version", FW_VERSION);
+    cJSON_AddStringToObject(root, "version", RunningVersion().c_str());
     cJSON_AddStringToObject(root, "date", FW_DATE);
     cJSON_AddStringToObject(root, "time", FW_TIME);
+
+    // 自定义 OTA 通道信息：客户端据此确认连的是本复刻板型而非官方云端 OTA
+    cJSON_AddStringToObject(root, "channel", OTA_CHANNEL_NAME);
+    cJSON_AddStringToObject(root, "board", ESP550W_BOARD_TYPE);
+    if (target) cJSON_AddNumberToObject(root, "target_size", target->size);
+
+    // 回滚可用性：当前分区处于 PENDING_VERIFY 说明新固件尚未确认，可回滚到上一版
+    bool pending_verify = false;
+    if (running) {
+        esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
+        if (esp_ota_get_state_partition(running, &st) == ESP_OK &&
+            st == ESP_OTA_IMG_PENDING_VERIFY) {
+            pending_verify = true;
+        }
+    }
+    cJSON_AddBoolToObject(root, "rollback_available", pending_verify);
     return SendJsonOta(req, root);
 }
 
 // ---------------------------------------------------------------------------
-// GET /status —— OTA 服务运行状态（前端轮询重启用）
+// GET /status —— OTA 服务运行状态 + 上传进度（前端轮询用）
 // ---------------------------------------------------------------------------
 esp_err_t HandleOtaStatus(httpd_req_t* req) {
     cJSON* root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddBoolToObject(root, "running", g_ctx.running);
     cJSON_AddBoolToObject(root, "ota_active", g_ctx.ota_active);
+
+    // 升级进度：前端可在上传期间轮询此接口显示设备端真实写入百分比
+    const size_t total = g_ctx.ota_total;
+    const size_t written = g_ctx.ota_written;
+    const int percent = total > 0 ? static_cast<int>(written * 100 / total) : 0;
+    cJSON_AddNumberToObject(root, "ota_written", static_cast<double>(written));
+    cJSON_AddNumberToObject(root, "ota_total", static_cast<double>(total));
+    cJSON_AddNumberToObject(root, "ota_percent", percent);
+    cJSON_AddStringToObject(root, "ota_slot", g_ctx.ota_slot_name.c_str());
+    cJSON_AddStringToObject(root, "channel", OTA_CHANNEL_NAME);
+    cJSON_AddStringToObject(root, "board", ESP550W_BOARD_TYPE);
+    cJSON_AddStringToObject(root, "last_error", g_ctx.last_error.c_str());
     cJSON_AddStringToObject(root, "ip", LocalIpStr().c_str());
     return SendJsonOta(req, root);
 }
@@ -230,100 +308,183 @@ esp_err_t HandleUpload(httpd_req_t* req) {
         return httpd_resp_send(req, "OTA already in progress", HTTPD_RESP_USE_STRLEN);
     }
 
-    esp_err_t rc = ESP_OK;
+    auto fail = [req](const char* status, const char* msg) -> esp_err_t {
+        g_ctx.last_error = msg;
+        httpd_resp_set_status(req, status);
+        return httpd_resp_send(req, msg, HTTPD_RESP_USE_STRLEN);
+    };
+
     int content_len = req->content_len;  // HTTPD_DEFAULT_CONFIG 已默认带 Content-Length 解析
-
     if (content_len <= 0) {
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "missing Content-Length");
+        return fail("400 Bad Request", "missing Content-Length");
     }
-
-    ESP_LOGI(TAG, "OTA upload start: content_len=%d", content_len);
 
     // 1. 确定目标分区
     const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
     if (!target) {
         ESP_LOGE(TAG, "no next OTA partition found");
-        httpd_resp_set_status(req, "503 Service Unavailable");
-        return httpd_resp_send(req, "no OTA partition", HTTPD_RESP_USE_STRLEN);
+        return fail("503 Service Unavailable", "no OTA partition");
     }
-    ESP_LOGI(TAG, "target partition: %s @ 0x%lx, size 0x%lx",
-             target->label[0] ? target->label : "?",
-             (unsigned long)target->address,
-             (unsigned long)target->size);
 
-    // 2. 开始 OTA 写入
+    // 2. 大小校验：不得小于镜像头最小长度，不得超过目标分区容量
+    if (!ota_logic::SizeFits(static_cast<size_t>(content_len), target->size)) {
+        ESP_LOGE(TAG, "image size %d invalid for partition %u", content_len,
+                 static_cast<unsigned>(target->size));
+        return fail("413 Payload Too Large", "firmware size out of range for OTA partition");
+    }
+
+    // 3. 先收前 288 字节做镜像头解析（此时尚未擦写分区，校验失败无副作用）
+    std::vector<uint8_t> head(ota_logic::kMinImageSize);
+    if (!RecvExact(req, reinterpret_cast<char*>(head.data()), head.size())) {
+        return fail("400 Bad Request", "connection lost while reading image header");
+    }
+    const ota_logic::ImageInfo info = ota_logic::ParseImageHeader(head.data(), head.size());
+    if (!info.valid) {
+        ESP_LOGE(TAG, "invalid image header (magic/app_desc)");
+        return fail("400 Bad Request", "invalid firmware image header");
+    }
+
+    // 4. 板型隔离：工程名必须匹配本固件，避免刷入官方板型或其他板型固件
+    if (info.project_name != FW_PROJECT_NAME) {
+        ESP_LOGE(TAG, "project mismatch: got '%s', expect '%s'",
+                 info.project_name.c_str(), FW_PROJECT_NAME);
+        return fail("400 Bad Request", "firmware project name mismatch (not this board)");
+    }
+
+    // 5. 版本校验：拒绝同版本/降级，除非显式带 X-OTA-Force: 1
+    bool force = false;
+    std::string header_value;
+    if (GetHeaderValue(req, "X-OTA-Force", header_value) && header_value == "1") force = true;
+    const std::string current_version = RunningVersion();
+    if (!force && !info.version.empty() &&
+        ota_logic::CompareVersions(info.version, current_version) <= 0) {
+        ESP_LOGW(TAG, "reject version %s (current %s)", info.version.c_str(), current_version.c_str());
+        return fail("409 Conflict",
+                    "firmware version is not newer than running version (use X-OTA-Force: 1)");
+    }
+
+    // 可选整包 SHA256 校验（请求头 X-Firmware-SHA256，64 位十六进制）
+    std::string expected_sha256;
+    const bool verify_sha = GetHeaderValue(req, "X-Firmware-SHA256", expected_sha256) &&
+                            expected_sha256.size() == 64;
+    mbedtls_sha256_context sha_ctx;
+    if (verify_sha) {
+        mbedtls_sha256_init(&sha_ctx);
+        mbedtls_sha256_starts(&sha_ctx, 0);
+    }
+
+    ESP_LOGI(TAG, "OTA upload start: %d bytes, image '%s' v%s (%s %s) -> %s",
+             content_len, info.project_name.c_str(), info.version.c_str(),
+             info.date.c_str(), info.time.c_str(), target->label);
+
+    // 6. 开始 OTA 写入
+    g_ctx.last_error.clear();
     g_ctx.ota_active = true;
     g_ctx.ota_total = static_cast<size_t>(content_len);
     g_ctx.ota_written = 0;
     g_ctx.ota_slot_name = target->label[0] ? target->label : std::string("?");
 
-    rc = esp_ota_begin(target, OTA_SIZE_UNKNOWN, &g_ctx.ota_handle);
+    esp_err_t rc = esp_ota_begin(target, OTA_SIZE_UNKNOWN, &g_ctx.ota_handle);
     if (rc != ESP_OK) {
         ESP_LOGE(TAG, "esp_ota_begin failed: 0x%x", rc);
         g_ctx.ota_active = false;
         g_ctx.ota_handle = 0;
-        g_ctx.ota_total = 0; g_ctx.ota_written = 0;
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "ota begin failed");
+        if (verify_sha) mbedtls_sha256_free(&sha_ctx);
+        return fail("500 Internal Server Error", "ota begin failed");
     }
 
-    // 3. 分块接收 + 写入
+    // 7. 分块写入（header 已读，先写回头部再继续收）
+    size_t remaining = static_cast<size_t>(content_len);
+    auto write_chunk = [&](const uint8_t* data, size_t len) -> bool {
+        if (esp_ota_write(g_ctx.ota_handle, data, len) != ESP_OK) return false;
+        if (verify_sha) mbedtls_sha256_update(&sha_ctx, data, len);
+        remaining -= len;
+        g_ctx.ota_written += len;
+        return true;
+    };
+
+    bool write_ok = write_chunk(head.data(), head.size());
     constexpr size_t kChunk = 4096;
     std::vector<uint8_t> buf(kChunk);
-    int remaining = content_len;
-    while (remaining > 0) {
-        int want = std::min(static_cast<int>(kChunk), remaining);
+    while (write_ok && remaining > 0) {
+        int want = static_cast<int>(std::min(kChunk, remaining));
         int got = httpd_req_recv(req, reinterpret_cast<char*>(buf.data()), want);
-        if (got <= 0) {
-            ESP_LOGE(TAG, "recv failed: %d (expected %d more)", got, remaining);
-            // 中断写入，回滚 OTA
-            esp_ota_abort(g_ctx.ota_handle);
-            g_ctx.ota_handle = 0;
-            g_ctx.ota_active = false;
-            return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "connection lost mid-upload");
-        }
-        rc = esp_ota_write(g_ctx.ota_handle, buf.data(), got);
-        if (rc != ESP_OK) {
-            ESP_LOGE(TAG, "esp_ota_write failed: 0x%x", rc);
-            esp_ota_abort(g_ctx.ota_handle);
-            g_ctx.ota_handle = 0;
-            g_ctx.ota_active = false;
-            return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "ota write failed");
-        }
-        remaining -= got;
-        g_ctx.ota_written += got;
-        if ((g_ctx.ota_written & 0xFFFF) == 0) {
+        if (got == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (got <= 0) { write_ok = false; break; }
+        write_ok = write_chunk(buf.data(), static_cast<size_t>(got));
+        // 每写入约 64KB 打一条进度日志
+        if (write_ok && (g_ctx.ota_written & 0xFFFF) < kChunk) {
             ESP_LOGI(TAG, "ota progress: %zu / %zu (%.1f%%)",
-                     g_ctx.ota_written, g_ctx.ota_total,
+                     static_cast<size_t>(g_ctx.ota_written),
+                     static_cast<size_t>(g_ctx.ota_total),
                      100.0 * g_ctx.ota_written / g_ctx.ota_total);
         }
     }
 
-    // 4. 完成 OTA：写引导标记
+    if (!write_ok) {
+        ESP_LOGE(TAG, "upload/write failed at %zu/%zu",
+                 static_cast<size_t>(g_ctx.ota_written), static_cast<size_t>(g_ctx.ota_total));
+        esp_ota_abort(g_ctx.ota_handle);
+        g_ctx.ota_handle = 0;
+        g_ctx.ota_active = false;
+        if (verify_sha) mbedtls_sha256_free(&sha_ctx);
+        return fail("500 Internal Server Error", "ota write failed or connection lost");
+    }
+
+    // 8. 整包 SHA256 校验（若客户端提供）
+    std::string computed_sha;
+    if (verify_sha) {
+        uint8_t digest[32];
+        mbedtls_sha256_finish(&sha_ctx, digest);
+        mbedtls_sha256_free(&sha_ctx);
+        char hex[65];
+        for (int i = 0; i < 32; ++i) snprintf(hex + i * 2, 3, "%02x", digest[i]);
+        computed_sha.assign(hex, 64);
+        if (computed_sha != expected_sha256) {
+            ESP_LOGE(TAG, "sha256 mismatch: got %s expect %s",
+                     computed_sha.c_str(), expected_sha256.c_str());
+            esp_ota_abort(g_ctx.ota_handle);
+            g_ctx.ota_handle = 0;
+            g_ctx.ota_active = false;
+            return fail("400 Bad Request", "firmware sha256 mismatch");
+        }
+    }
+
+    // 9. 结束 OTA 并切换启动分区（失败回滚由 bootloader PENDING_VERIFY 机制兜底）
     rc = esp_ota_end(g_ctx.ota_handle);
     g_ctx.ota_handle = 0;
     if (rc != ESP_OK) {
         ESP_LOGE(TAG, "esp_ota_end failed: 0x%x", rc);
         g_ctx.ota_active = false;
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "ota end failed: checksum mismatch?");
+        return fail("500 Internal Server Error", "ota end failed (image verify failed)");
+    }
+    rc = esp_ota_set_boot_partition(target);
+    if (rc != ESP_OK) {
+        ESP_LOGE(TAG, "esp_ota_set_boot_partition failed: 0x%x", rc);
+        g_ctx.ota_active = false;
+        return fail("500 Internal Server Error", "set boot partition failed");
     }
 
-    ESP_LOGI(TAG, "OTA complete: wrote %zu bytes to %s, restarting in 1s...",
-             g_ctx.ota_written, g_ctx.ota_slot_name.c_str());
+    ESP_LOGI(TAG, "OTA complete: wrote %zu bytes to %s (v%s), restarting in 1s...",
+             static_cast<size_t>(g_ctx.ota_written), g_ctx.ota_slot_name.c_str(),
+             info.version.c_str());
     g_ctx.ota_active = false;
+    g_ctx.last_version = info.version;
 
-    // 5. 回 JSON 成功响应 → 1 秒后重启（让 HTTP 响应先发出去）
+    // 10. 回 JSON 成功响应 → 1 秒后重启（让 HTTP 响应先发出去）
     cJSON* root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddStringToObject(root, "message", "OTA 升级成功，即将自动重启");
     cJSON_AddStringToObject(root, "ota_slot", g_ctx.ota_slot_name.c_str());
     cJSON_AddNumberToObject(root, "address", target->address);
-    cJSON_AddStringToObject(root, "project_name", FW_PROJECT_NAME);
-    cJSON_AddStringToObject(root, "version", FW_VERSION);
-    cJSON_AddStringToObject(root, "date", FW_DATE);
-    cJSON_AddStringToObject(root, "time", FW_TIME);
+    cJSON_AddStringToObject(root, "project_name", info.project_name.c_str());
+    cJSON_AddStringToObject(root, "version", info.version.c_str());
+    cJSON_AddStringToObject(root, "date", info.date.c_str());
+    cJSON_AddStringToObject(root, "time", info.time.c_str());
+    cJSON_AddStringToObject(root, "channel", OTA_CHANNEL_NAME);
+    if (!computed_sha.empty()) cJSON_AddStringToObject(root, "sha256", computed_sha.c_str());
     esp_err_t send_rc = SendJsonOta(req, root);
 
-    // 重启（延 1s，确保 HTTP 响应写完）
     xTaskCreate([](void*) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         esp_restart();
@@ -332,12 +493,44 @@ esp_err_t HandleUpload(httpd_req_t* req) {
     return send_rc;
 }
 
+// ---------------------------------------------------------------------------
+// POST /rollback —— 回滚到上一个 OTA 分区（需 bootloader 开启 APP_ROLLBACK）
+// 仅在当前固件处于 PENDING_VERIFY（尚未确认）时允许，返回后延迟执行并重启。
+// ---------------------------------------------------------------------------
+esp_err_t HandleRollback(httpd_req_t* req) {
+    const esp_partition_t* running = esp_ota_get_running_partition();
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    bool can_rollback = running != nullptr &&
+                        esp_ota_get_state_partition(running, &state) == ESP_OK &&
+                        state == ESP_OTA_IMG_PENDING_VERIFY;
+    if (!can_rollback) {
+        cJSON* root = cJSON_CreateObject();
+        cJSON_AddBoolToObject(root, "ok", false);
+        cJSON_AddStringToObject(root, "message", "no pending-verify OTA image to roll back");
+        httpd_resp_set_status(req, "409 Conflict");
+        return SendJsonOta(req, root);
+    }
+
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddStringToObject(root, "message", "rolling back and rebooting");
+    esp_err_t rc = SendJsonOta(req, root);
+
+    xTaskCreate([](void*) {
+        vTaskDelay(pdMS_TO_TICKS(500));
+        esp_ota_mark_app_invalid_rollback_and_reboot();
+        esp_restart();   // 回滚 API 返回（失败）时的兜底
+    }, "ota_rollback", 2048, nullptr, 10, nullptr);
+    return rc;
+}
+
 // ---- URI 注册表 ----
 httpd_uri_t kOtaUris[] = {
-    { "/",       HTTP_GET,   HandleOtaRoot, nullptr },
-    { "/Now",    HTTP_GET,   HandleNow,     nullptr },
-    { "/upload", HTTP_POST,  HandleUpload,  nullptr },
-    { "/status", HTTP_GET,   HandleOtaStatus, nullptr },
+    { "/",         HTTP_GET,   HandleOtaRoot,   nullptr },
+    { "/Now",      HTTP_GET,   HandleNow,       nullptr },
+    { "/upload",   HTTP_POST,  HandleUpload,    nullptr },
+    { "/status",   HTTP_GET,   HandleOtaStatus, nullptr },
+    { "/rollback", HTTP_POST,  HandleRollback,  nullptr },
 };
 
 // ---------------------------------------------------------------------------
@@ -434,6 +627,23 @@ void OtaServerStop() {
 }  // namespace
 
 // ============================================================================
+// 开机确认（防止新固件启动后因未确认被 bootloader 自动回滚）
+// ============================================================================
+void LocalOtaConfirmBoot() {
+    const esp_partition_t* running = esp_ota_get_running_partition();
+    if (running == nullptr) return;
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    if (esp_ota_get_state_partition(running, &state) == ESP_OK &&
+        state == ESP_OTA_IMG_PENDING_VERIFY) {
+        if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+            ESP_LOGI(TAG, "OTA image confirmed valid, rollback cancelled");
+        } else {
+            ESP_LOGW(TAG, "esp_ota_mark_app_valid_cancel_rollback failed");
+        }
+    }
+}
+
+// ============================================================================
 // MCP 工具注册
 // ============================================================================
 static bool g_local_ota_running = false;  // 与 g_ctx.running 同步，供 MCP 工具查询
@@ -456,15 +666,23 @@ void RegisterLocalOtaTools() {
                 return std::string("需要再次询问是否'确认'开启本地OTA服务");
             }
             if (g_ctx.running || g_local_ota_running) {
-                return std::string("本地OTA服务已在运行");
+                return mcp_err::Format(mcp_err::kConflict, "本地OTA服务已在运行");
+            }
+            // 动作互斥：长时独占动作（天眼/OTA）同一时刻只允许一个
+            if (!ActionGuard::GetInstance().Acquire("local_ota")) {
+                return mcp_err::Format(mcp_err::kBusy,
+                    "其它独占动作正在进行：" + ActionGuard::GetInstance().Owner() + "，请先停止后再试");
             }
             esp_err_t err = OtaServerStart();
             if (err != ESP_OK) {
+                ActionGuard::GetInstance().Release("local_ota");
                 char buf[128];
                 snprintf(buf, sizeof(buf), "OTA 服务启动失败 (0x%x)：端口可能被配网 portal 占用", err);
-                return std::string(buf);
+                McpLogCall("self.LocalOTA.start", std::string("failed: ") + buf);
+                return mcp_err::Format(mcp_err::kInternal, buf);
             }
             g_local_ota_running = true;
+            McpLogCall("self.LocalOTA.start", "started");
             return std::string("本地OTA服务已启动，请在浏览器打开 http://moss-ota.local 或 http://") +
                    LocalIpStr() +
                    "（若 80 端口被占用会 fallback 到 8080）";
@@ -477,12 +695,43 @@ void RegisterLocalOtaTools() {
         [](const PropertyList&) -> ToolResult {
             CHECK_RESTRICTED()
             if (!g_ctx.running && !g_local_ota_running) {
-                return std::string("本地OTA服务未在运行");
+                return mcp_err::Format(mcp_err::kNotRunning, "本地OTA服务未在运行");
             }
             OtaServerStop();
             g_local_ota_running = false;
+            ActionGuard::GetInstance().Release("local_ota");
+            McpLogCall("self.LocalOTA.stop", "stopped");
             return std::string("本地OTA服务已关闭");
         });
 
-    ESP_LOGI("McpLocalOta", "本地OTA 2 个工具已注册");
+    // 3. LocalOTA.rollback —— 回滚到上一个 OTA 分区（复刻扩展）
+    mcp.AddTool("self.LocalOTA.rollback",
+        "回滚到升级前的固件并重启。仅在刚升级的新固件尚未确认（PENDING_VERIFY）时可用，"
+        "需要用户明确确认后执行",
+        PropertyList({
+            Property("confirm", kPropertyTypeString, std::string("")),
+        }),
+        [](const PropertyList& p) -> ToolResult {
+            CHECK_RESTRICTED()
+            std::string confirm = p["confirm"].value<std::string>();
+            if (confirm != "确认") {
+                return std::string("需要再次询问是否'确认'回滚固件");
+            }
+            const esp_partition_t* running = esp_ota_get_running_partition();
+            esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+            if (running == nullptr || esp_ota_get_state_partition(running, &state) != ESP_OK ||
+                state != ESP_OTA_IMG_PENDING_VERIFY) {
+                return mcp_err::Format(mcp_err::kNotRunning, "当前没有可回滚的待确认固件");
+            }
+            McpLogCall("self.LocalOTA.rollback", "rollback requested");
+            esp_err_t rc = esp_ota_mark_app_invalid_rollback_and_reboot();
+            if (rc != ESP_OK) {
+                char buf[96];
+                snprintf(buf, sizeof(buf), "回滚失败 (0x%x)", rc);
+                return mcp_err::Format(mcp_err::kInternal, buf);
+            }
+            return std::string("已请求回滚，设备即将重启到上一版本");
+        });
+
+    ESP_LOGI("McpLocalOta", "本地OTA 3 个工具已注册");
 }

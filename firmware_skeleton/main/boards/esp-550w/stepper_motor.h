@@ -27,6 +27,7 @@
 #include <driver/gpio.h>
 #include <esp_timer.h>
 #include <cstdint>
+#include <string>
 #include "config.h"
 
 class StepperMotor {
@@ -91,12 +92,31 @@ public:
     // 读取当前角度，对应 get_both_angles
     void GetAngles(float& horizontal, float& vertical);
 
+    // 当前转速（RPM），供配置导出与状态展示
+    uint8_t GetSpeed() const { return rpm_; }
+
     // 保存基准/唤醒姿态，对应 save_current_as_reset / save_current_as_wake
     void SaveAsReset(Axis axis);
     void SaveAsWake(Axis axis);
 
     // 忙检测："有电机正忙，请稍后再试"
     bool IsBusy() const { return running_[0] || running_[1]; }
+
+    // 指定轴是否正在旋转（电机占用状态）
+    bool IsAxisBusy(Axis axis) const {
+        if (axis == Axis::Both) return running_[0] || running_[1];
+        return running_[axis == Axis::Vertical ? 1 : 0];
+    }
+
+    // 旋转到指定绝对姿态（两轴可同时、不同步数）
+    bool RotateToAngles(float target_h, float target_v);
+
+    // ---- 姿态预设管理（NVS 持久化，最多 8 个）----
+    static constexpr int kMaxPresets = 8;
+    bool SavePreset(const std::string& name);
+    bool DeletePreset(const std::string& name);
+    bool ApplyPreset(const std::string& name, std::string& error);
+    std::string ListPresetsJson() const;
 };
 
 #endif // STEPPER_MOTOR_H

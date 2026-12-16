@@ -134,6 +134,40 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
       <div class="tip" id="sysTip">核心 1 · 修订 0</div>
     </section>
 
+    <!-- 唤醒词设置（MultiNet 自定义唤醒词） -->
+    <section class="card">
+      <h2>🎙️ 唤醒词设置</h2>
+      <label for="wwPinyin">唤醒词拼音（空格分隔，如 mo si）</label>
+      <input type="text" id="wwPinyin" placeholder="mo si" autocomplete="off" spellcheck="false">
+      <label for="wwDisplay">唤醒后显示文本</label>
+      <input type="text" id="wwDisplay" placeholder="MOSS" autocomplete="off" spellcheck="false">
+      <label for="wwThreshold">灵敏度阈值（1-99，越小越灵敏）</label>
+      <input type="number" id="wwThreshold" min="1" max="99" value="20">
+      <div class="row" style="margin-top:12px">
+        <button class="primary" id="wwSave">保存并应用</button>
+        <button id="wwReset">恢复默认 MOSS</button>
+      </div>
+      <div class="tip" id="wwTip">当前引擎：加载中…</div>
+    </section>
+
+    <!-- 人形追踪（本地 YOLO + 卡尔曼 + PID） -->
+    <section class="card">
+      <h2>🎯 人形追踪</h2>
+      <div class="tip">本地检测行人，云台自动跟随。不联网，约 6fps；开启会占用 CPU。</div>
+      <div class="row" style="margin-top:12px">
+        <button class="primary" id="trackStart">开启追踪</button>
+        <button id="trackStop">关闭追踪</button>
+      </div>
+      <label for="trackKp">PID 比例 Kp（×10，默认 60 = 6.0）</label>
+      <input type="number" id="trackKp" min="0" max="200" value="60">
+      <label for="trackThr">检测置信度（×100，默认 55 = 0.55）</label>
+      <input type="number" id="trackThr" min="10" max="90" value="55">
+      <div class="row" style="margin-top:10px">
+        <button id="trackApply">应用参数</button>
+      </div>
+      <div class="tip" id="trackTip">状态：读取中…</div>
+    </section>
+
     <!-- 灯效控制 -->
     <section class="card">
       <h2>💡 灯效控制</h2>
@@ -239,10 +273,46 @@ function toast(msg){
   const t=$('toast'); t.textContent=msg; t.classList.add('show');
   clearTimeout(toast.timer); toast.timer=setTimeout(()=>t.classList.remove('show'),1800);
 }
-async function api(path, body){
+// ---- 管理员会话 ----
+// 登录后 token 存 localStorage；POST 需同时带 X-Auth-Token 与 X-Requested-With（CSRF 头）
+const TOKEN_KEY = 'moss550w.token';
+let authToken = localStorage.getItem(TOKEN_KEY) || '';
+async function login(password){
   try{
-    const opt = body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {};
-    const r = await fetch(apiBase + path,opt); const j = await r.json();
+    const r = await fetch(apiBase + '/api/login', {
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-Requested-With':'MOSS-Admin'},
+      body: JSON.stringify({password})
+    });
+    const j = await r.json().catch(()=>({}));
+    if(r.ok && j.token){ authToken = j.token; localStorage.setItem(TOKEN_KEY, authToken); return true; }
+    return false;
+  }catch(e){ return false; }
+}
+async function ensureLogin(){
+  while(true){
+    const pwd = prompt('请输入管理员口令（默认 moss-550w，可在首次登录后修改）');
+    if(pwd === null) return false;
+    if(await login(pwd)) return true;
+    toast('口令错误，请重试');
+  }
+}
+async function api(path, body, _retried){
+  try{
+    const headers = {};
+    if(authToken) headers['X-Auth-Token'] = authToken;
+    let opt = {headers};
+    if(body){
+      headers['Content-Type'] = 'application/json';
+      headers['X-Requested-With'] = 'MOSS-Admin';
+      opt = {method:'POST', headers, body: JSON.stringify(body)};
+    }
+    const r = await fetch(apiBase + path, opt);
+    if(r.status === 401 && !_retried){
+      if(await ensureLogin()) return api(path, body, true);
+      toast('未登录'); return null;
+    }
+    const j = await r.json();
     if(j.ok===false){ toast('失败：'+(j.message||'未知错误')); return null; }
     return j;
   }catch(e){ toast('连接失败：请检查设备地址'); $('connBadge').textContent='离线'; $('connBadge').classList.add('off'); return null; }
@@ -257,6 +327,9 @@ const STATE_NAMES=['未知','启动中','配网中','空闲','连接中','聆听
 async function poll(){
   const s = await api('/api/status'); if(!s) return;
   $('connBadge').textContent='在线'; $('connBadge').classList.remove('off');
+  if(!wwLoaded) loadWakeWord();
+  // 追踪状态每 5 次轮询刷新一次（约 10 秒），避免频繁请求
+  if((window.__pollCount=(window.__pollCount||0)+1)%5===0) loadTrack();
   $('devState').textContent = STATE_NAMES[s.device_state] ?? ('状态 '+s.device_state);
   $('voice').textContent = s.voice_detected?'检测中':'无';
   $('ip').textContent = s.ip;
@@ -333,6 +406,48 @@ $('skyBtn').onclick=()=>{
 $('rebootBtn').onclick=()=>{
   if(!confirm('确定重启设备？当前对话与推流会中断。'))return;
   api('/api/reboot',{})?.then(j=>j&&toast('正在重启…'));
+};
+
+// ---- 唤醒词设置 ----
+let wwLoaded=false;
+async function loadWakeWord(){
+  const w = await api('/api/wakeword'); if(!w) return;
+  $('wwPinyin').value=w.pinyin||'';
+  $('wwDisplay').value=w.display||'';
+  $('wwThreshold').value=w.threshold||20;
+  const engine = w.engine==='multinet'?'MultiNet 自定义':'WakeNet 固定（不可运行时改词）';
+  const chg = w.runtime_changeable?'可实时修改':'需切换 MultiNet 引擎并重新编译';
+  $('wwTip').textContent='当前引擎：'+engine+' · '+chg+(w.applied?' · 已应用':'');
+  wwLoaded=true;
+}
+$('wwSave').onclick=()=>{
+  const pinyin=$('wwPinyin').value.trim(), display=$('wwDisplay').value.trim();
+  if(!pinyin){ toast('拼音不能为空'); return; }
+  api('/api/wakeword',{pinyin,display,threshold:+$('wwThreshold').value})
+    ?.then(j=>{ if(j){ toast(j.message||'已保存'); loadWakeWord(); } });
+};
+$('wwReset').onclick=()=>{
+  if(!confirm('恢复默认唤醒词 MOSS？'))return;
+  api('/api/wakeword',{reset:true})?.then(j=>{ if(j){ toast(j.message||'已恢复'); loadWakeWord(); } });
+};
+
+// ---- 人形追踪 ----
+async function loadTrack(){
+  const t = await api('/api/track'); if(!t) return;
+  $('trackKp').value = t.kp_x10 ?? 60;
+  $('trackThr').value = t.threshold ? Math.round(t.threshold*100) : 55;
+  const state = t.running ? (t.has_target?('锁定目标 #'+t.track_id):'搜索中') : '未开启';
+  $('trackTip').textContent = '状态：'+state+' · '+t.fps+'fps · 已处理 '+t.frames+' 帧';
+}
+$('trackStart').onclick=()=>{
+  api('/api/track',{start:true})?.then(j=>{ if(j){ toast('追踪已开启'); loadTrack(); } });
+};
+$('trackStop').onclick=()=>{
+  api('/api/track',{start:false})?.then(j=>{ if(j){ toast('追踪已关闭'); loadTrack(); } });
+};
+$('trackApply').onclick=()=>{
+  api('/api/track',{kp_x10:+$('trackKp').value, threshold_x100:+$('trackThr').value})
+    ?.then(j=>{ if(j){ toast('参数已应用'); loadTrack(); } });
 };
 
 // 启动时恢复上次保存的设备地址；无保存地址则按同源模式轮询

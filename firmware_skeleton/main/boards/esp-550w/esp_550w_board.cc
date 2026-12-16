@@ -11,6 +11,9 @@
 #include "mcp_server.h"
 #include "system_reset.h"
 #include "camera_ov2640.h"
+#include "camera_config.h"
+#include "person_track.h"
+#include "board_info.h"
 #include "power_manager.h"
 #include "mcp_tools/mcp_stepper.h"
 #include "mcp_tools/mcp_skyeye.h"
@@ -102,8 +105,18 @@ void Esp550wBoard::InitializeCamera() {
         ESP_LOGE(TAG, "Camera init failed");
         return;
     }
+    // 加载并应用可配置的摄像头参数（分辨率/帧率/画质，NVS 持久化）
+    RegisterCameraInstance(static_cast<Ov2640Camera*>(camera_));
+    CameraConfig::GetInstance().Load();
+    CameraConfig::GetInstance().ApplyToCurrent();
     // 天眼 MCP 与 Web 后台共享同一摄像头实例，避免两个入口分别初始化 esp32-camera。
     SetSkyEyeCamera(static_cast<Ov2640Camera*>(camera_));
+    // 人形追踪复用同一摄像头：抓帧走"复制后立即归还 fb"，与推流互不长期占用。
+    // 追踪任务默认不启动，由用户通过 Web 后台 /api/track 或 MCP 工具开启。
+    PersonTrack::GetInstance().BindCamera(static_cast<Ov2640Camera*>(camera_));
+#if TRACK_DEFAULT_ENABLED
+    PersonTrack::GetInstance().Start();
+#endif
 }
 
 // ============================================================================
@@ -182,6 +195,8 @@ void Esp550wBoard::InitializeMcpTools() {
 // 后台服务失败只告警，不影响语音主流程（见 InitializeAdminServer）。
 // ---------------------------------------------------------------------------
 Esp550wBoard::Esp550wBoard() {
+    // 启动先做板级配置校验（引脚冲突/灯链数量），失败只告警不阻断启动
+    ValidateAndLogBoardConfig();
     InitializeI2c();
     InitializeSsd1306Display();
     InitializeCamera();
@@ -189,6 +204,10 @@ Esp550wBoard::Esp550wBoard() {
     InitializeAdminServer();  // 后台管理界面（:8080）
     InitializeButtons();
     InitializeMcpTools();
+
+    // 开机确认：若当前运行的是刚 OTA 升级上来、尚未确认的固件，
+    // 标记为有效并取消 bootloader 的自动回滚（失败不影响运行）。
+    LocalOtaConfirmBoot();
 }
 
 // ============================================================================

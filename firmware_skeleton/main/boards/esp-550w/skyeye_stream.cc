@@ -8,6 +8,7 @@
 // ============================================================================
 #include "skyeye_stream.h"
 #include "config.h"
+#include "camera_config.h"
 
 #include <esp_log.h>
 #include <esp_netif.h>
@@ -121,8 +122,12 @@ esp_err_t SkyEyeStreamServer::Start(Ov2640Camera* camera, uint16_t port,
     camera_ = camera;
     port_ = port;
     frame_interval_ms_ = frame_interval_ms;
-    // 推流用较低画质：VGA 下带宽/延迟明显下降，肉眼几乎无差；停止时恢复识别用的高质量
-    camera_->SetQuality(CAM_JPEG_QUALITY_STREAM);
+    // 推流画质与帧率取自 CameraConfig（可在 Web 后台/MCP 配置）；
+    // 停止时恢复识物用的基准质量 CAM_JPEG_QUALITY。
+    CameraConfig::GetInstance().Load();
+    const auto cam_cfg = CameraConfig::GetInstance().Get();
+    camera_->SetQuality(cam_cfg.quality);
+    frame_interval_ms_ = static_cast<uint32_t>(camera_limits::FpsToIntervalMs(cam_cfg.fps));
     server_ = server;
     client_count_.store(0, std::memory_order_release);
     running_.store(true, std::memory_order_release);

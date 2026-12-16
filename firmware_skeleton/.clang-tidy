@@ -1,0 +1,39 @@
+# ============================================================================
+# .clang-tidy —— 静态分析配置（Roadmap 第六阶段「增加静态分析」）
+# 范围：板型纯逻辑头文件与主机测试（无需 ESP-IDF 头文件即可分析）。
+# 原则：只启用低误报的缺陷类与性能类检查；第三方/框架代码不在分析范围。
+# ============================================================================
+Checks: >
+  -*,
+  bugprone-argument-comment,
+  bugprone-assert-side-effect,
+  bugprone-bool-pointer-implicit-conversion,
+  bugprone-copy-constructor-init,
+  bugprone-dangling-handle,
+  bugprone-inaccurate-erase,
+  bugprone-macro-parentheses,
+  bugprone-misplaced-widening-cast,
+  bugprone-sizeof-expression,
+  bugprone-string-constructor,
+  bugprone-suspicious-memset-usage,
+  bugprone-swapped-arguments,
+  bugprone-unused-return-value,
+  performance-for-range-copy,
+  performance-implicit-conversion-in-loop,
+  performance-inefficient-string-concatenation,
+  performance-move-const-arg,
+  performance-unnecessary-copy-initialization,
+  readability-avoid-const-params-in-decls,
+  readability-braces-around-statements,
+  readability-container-size-empty,
+  readability-redundant-string-cstr,
+  readability-simplify-boolean-expr
+
+WarningsAsErrors: ''
+HeaderFilterRegex: 'firmware_skeleton/main/boards/esp-550w/.*\.(h|cc)$'
+
+CheckOptions:
+  - key: readability-braces-around-statements.ShortStatementLines
+    value: '2'
+  - key: readability-container-size-empty.AllowEmptyString
+    value: 'false'

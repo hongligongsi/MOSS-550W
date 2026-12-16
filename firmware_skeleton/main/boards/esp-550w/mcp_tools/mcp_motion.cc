@@ -11,6 +11,9 @@
 // ============================================================================
 #include "mcp_motion.h"
 #include "mcp_server.h"
+#include "mcp_error.h"
+#include "../mcp_log.h"
+#include "../wake_word_config.h"
 #include <esp_log.h>
 #include <nvs.h>
 #include <mbedtls/md.h>
@@ -102,25 +105,49 @@ void RegisterMotionTools() {
             CHECK_RESTRICTED()
             std::string input = p["password"].value<std::string>();
             if (input.empty()) {
-                return std::string("口令不能为空");
+                return mcp_err::Format(mcp_err::kInvalidParam, "口令不能为空");
             }
 
             if (!EnsureDefaultHash()) {
                 ESP_LOGE(TAG, "NVS unavailable: cannot verify password");
-                return std::string("系统存储不可用，校验失败");
+                return mcp_err::Format(mcp_err::kInternal, "系统存储不可用，校验失败");
             }
 
             std::array<uint8_t, 32> stored{};
             if (!LoadHash(stored)) {
-                return std::string("口令校验存储损坏");
+                return mcp_err::Format(mcp_err::kInternal, "口令校验存储损坏");
             }
 
             auto input_hash = Sha256(input);
             bool match = (input_hash == stored);
             ESP_LOGI(TAG, "verifyUserPwd: %s", match ? "OK" : "FAIL");
+            McpLogCall("self.system.verifyUserPwd", match ? "ok" : "fail");
             return match ? std::string("口令正确，操作已授权")
-                         : std::string("口令错误");
+                         : mcp_err::Format(mcp_err::kAuthFailed, "口令错误");
         });
 
-    ESP_LOGI("McpMotion", "其他 2 个工具已注册");
+    // set_wake_word —— 修改唤醒词（550W 扩展：NVS 持久化 + MultiNet 运行时应用）
+    mcp.AddTool("self.system.set_wake_word",
+        "修改设备唤醒词。pinyin 为拼音（如 mo si 表示 MOSS），display 为唤醒后显示文本，threshold 为灵敏度 1-99（越小越灵敏）。仅 MultiNet 自定义唤醒词引擎下即时生效。",
+        PropertyList({
+            Property("pinyin", kPropertyTypeString, std::string(WakeWordConfig::DefaultPinyin())),
+            Property("display", kPropertyTypeString, std::string(WakeWordConfig::DefaultDisplay())),
+            Property("threshold", kPropertyTypeInteger, WakeWordConfig::DefaultThreshold()),
+        }),
+        [](const PropertyList& p) -> ToolResult {
+            CHECK_RESTRICTED()
+            std::string pinyin = p["pinyin"].value<std::string>();
+            std::string display = p["display"].value<std::string>();
+            int threshold = p["threshold"].value<int>();
+            bool applied = false;
+            if (!WakeWordConfig::GetInstance().SaveAndApply(pinyin, display, threshold, applied)) {
+                return mcp_err::Format(mcp_err::kInvalidParam, "唤醒词保存失败：拼音不能为空");
+            }
+            McpLogCall("self.system.set_wake_word", pinyin);
+            return applied
+                ? std::string("唤醒词已修改为 " + (display.empty() ? pinyin : display) + "，已立即生效")
+                : std::string("唤醒词已保存，但当前为固定唤醒词引擎，需切换 MultiNet 后生效");
+        });
+
+    ESP_LOGI("McpMotion", "其他 3 个工具已注册");
 }

@@ -128,7 +128,23 @@ GET /api/status
 
 默认轮询间隔为 2 秒。控制接口使用 POST 和 JSON。
 
-## 7. 安全说明
+## 7. 安全说明（V3.0 已加强）
+
+后台已接入鉴权与访问控制（实现见 `admin_auth.h/.cc`）：
+
+| 能力 | 说明 |
+|---|---|
+| 管理员口令 | 首次启动默认 `moss-550w`，存 NVS 的是加盐 SHA256 哈希，不存明文；用 `POST /api/password` 修改 |
+| 会话 token | 登录后发放 32 位十六进制 token（30 分钟滑动过期，最多 4 个会话，仅存 RAM，重启失效）；前端存 `localStorage`，请求带 `X-Auth-Token` |
+| CSRF 防护 | 所有写操作必须带 `X-Requested-With: MOSS-Admin` 请求头；登录同时下发 `HttpOnly; SameSite=Strict` Cookie |
+| 来源 IP 限制 | 默认只允许局域网（`10/8`、`172.16/12`、`192.168/16`、`127/8`），`lan_only` 可在 NVS 关闭（不推荐） |
+| 操作日志 | 最近 32 条操作日志（IP/动作/结果）+ 最近 32 条 MCP 工具调用日志，`GET /api/logs` 查看 |
+| 配置导入导出 | `GET /api/config/export` / `POST /api/config/import`，覆盖唤醒词、摄像头、电机转速、红灯等级、安全开关 |
+| 只读模式 | `POST /api/security {"read_only":true}` 后所有写操作 `403`，仅查询/登录/注销可用 |
+
+页面首次打开会提示输入管理员口令（通过 `/api/login` 换 token）；口令错误会一直重试，取消则保持未登录状态。
+
+> 旧版"后台无鉴权，仅应在可信局域网内使用"的提示已不再成立，但仍建议保持 `lan_only=true` 并第一时间修改默认口令。
 
 当前后台**没有鉴权**，仅建议用于：
 

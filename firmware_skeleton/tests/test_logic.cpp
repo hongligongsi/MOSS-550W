@@ -1,0 +1,186 @@
+// ============================================================================
+// 文件：tests/test_logic.cpp
+// 模块：板型纯逻辑主机单元测试（不依赖 ESP-IDF，g++ 直接编译）
+// 覆盖：OTA 镜像头解析/版本比较/大小校验、摄像头参数钳位与解析、
+//       电机角度换算/拍间隔/预设角度归一化、局域网 IP 判定、板级配置校验。
+// 运行：见 tests/run_host_tests.ps1 或 CI 中 g++ 命令。
+// ============================================================================
+#include <algorithm>
+#include <cassert>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "../main/boards/esp-550w/ota_logic.h"
+#include "../main/boards/esp-550w/camera_limits.h"
+#include "../main/boards/esp-550w/motor_logic.h"
+#include "../main/boards/esp-550w/net_lan.h"
+#include "../main/boards/esp-550w/config_validate.h"
+
+namespace {
+
+int g_failures = 0;
+
+#define CHECK(cond)                                                              \
+    do {                                                                         \
+        if (!(cond)) {                                                           \
+            std::cerr << "FAIL " << __FILE__ << ":" << __LINE__ << "  " #cond "\n"; \
+            ++g_failures;                                                        \
+        }                                                                        \
+    } while (0)
+
+// 构造一个最小合法镜像头（0xE9 + app_desc 魔数 + 字段）
+std::vector<uint8_t> MakeImage(const std::string& project, const std::string& version) {
+    std::vector<uint8_t> img(ota_logic::kMinImageSize, 0);
+    img[0] = ota_logic::kImageMagic;
+    const uint32_t magic = ota_logic::kAppDescMagic;
+    std::memcpy(img.data() + ota_logic::kAppDescOffset, &magic, sizeof(magic));
+    uint8_t* desc = img.data() + ota_logic::kAppDescOffset;
+    std::memcpy(desc + 16, version.data(), std::min(version.size(), size_t(31)));
+    std::memcpy(desc + 48, project.data(), std::min(project.size(), size_t(31)));
+    std::memcpy(desc + 80, "12:34:56", 8);
+    std::memcpy(desc + 96, "Dec 16 2026", 11);
+    std::memcpy(desc + 112, "v6.1.1", 6);
+    return img;
+}
+
+void TestOtaLogic() {
+    const auto img = MakeImage("MOSS-550W", "3.1.0");
+    const auto info = ota_logic::ParseImageHeader(img.data(), img.size());
+    CHECK(info.valid);
+    CHECK(info.project_name == "MOSS-550W");
+    CHECK(info.version == "3.1.0");
+    CHECK(info.date == "Dec 16 2026");
+    CHECK(info.idf_version == "v6.1.1");
+
+    // 非 0xE9 开头
+    auto bad1 = img;
+    bad1[0] = 0x00;
+    CHECK(!ota_logic::ParseImageHeader(bad1.data(), bad1.size()).valid);
+
+    // app_desc 魔数错误
+    auto bad2 = img;
+    bad2[ota_logic::kAppDescOffset] = 0x00;
+    CHECK(!ota_logic::ParseImageHeader(bad2.data(), bad2.size()).valid);
+
+    // 长度不足
+    CHECK(!ota_logic::ParseImageHeader(img.data(), 64).valid);
+    CHECK(!ota_logic::ParseImageHeader(nullptr, 0).valid);
+
+    // 版本比较
+    CHECK(ota_logic::CompareVersions("3.1.0", "3.0.0") > 0);
+    CHECK(ota_logic::CompareVersions("3.0.0", "3.0.0") == 0);
+    CHECK(ota_logic::CompareVersions("2.9.9", "3.0.0") < 0);
+    CHECK(ota_logic::CompareVersions("3.0", "3.0.0") == 0);
+    CHECK(ota_logic::CompareVersions("3.0.10", "3.0.2") > 0);
+    CHECK(ota_logic::CompareVersions("3.0.0-replica", "3.0.0") == 0);
+
+    // 大小校验
+    CHECK(ota_logic::SizeFits(1024 * 1024, 2 * 1024 * 1024));
+    CHECK(!ota_logic::SizeFits(100, 1024 * 1024));            // 太短
+    CHECK(!ota_logic::SizeFits(3 * 1024 * 1024, 2 * 1024 * 1024)); // 超分区
+}
+
+void TestCameraLimits() {
+    camera_limits::Settings s;
+    s.resolution = 99;
+    s.fps = 100;
+    s.quality = 0;
+    const auto c = camera_limits::Clamp(s);
+    CHECK(c.resolution == 3);
+    CHECK(c.fps == camera_limits::kMaxFps);
+    CHECK(c.quality == camera_limits::kMinQuality);
+
+    int r = -1;
+    CHECK(camera_limits::ParseResolutionName("VGA", r) && r == 1);
+    CHECK(camera_limits::ParseResolutionName("hd", r) && r == 3);
+    CHECK(camera_limits::ParseResolutionName("720p", r) && r == 3);
+    CHECK(!camera_limits::ParseResolutionName("4k", r));
+
+    CHECK(camera_limits::FpsToIntervalMs(10) == 100);
+    CHECK(camera_limits::FpsToIntervalMs(0) == 1000 / camera_limits::kMinFps);
+    CHECK(std::string(camera_limits::ResolutionName(1)) == "vga");
+    CHECK(camera_limits::ResolutionWidth(1) == 640);
+    CHECK(camera_limits::ResolutionHeight(1) == 480);
+}
+
+void TestMotorLogic() {
+    CHECK(motor_logic::AngleToSteps(360) == 4096);
+    CHECK(motor_logic::AngleToSteps(90) == 1024);
+    CHECK(motor_logic::AngleToSteps(0) == motor_logic::AngleToSteps(1));
+    CHECK(motor_logic::AngleToSteps(999) == 4096);
+
+    CHECK(motor_logic::StepIntervalUs(0) == motor_logic::StepIntervalUs(1));
+    CHECK(motor_logic::StepIntervalUs(999) == motor_logic::StepIntervalUs(15));
+    CHECK(motor_logic::StepIntervalUs(5) >= 100 &&
+          motor_logic::StepIntervalUs(5) <= 100000);
+
+    CHECK(motor_logic::StepsToAngle(1024, 1) > 89.9f);
+    CHECK(motor_logic::StepsToAngle(1024, -1) < -89.9f);
+
+    CHECK(motor_logic::NormalizeDeltaDegrees(350.0f, 10.0f) == 20);
+    CHECK(motor_logic::NormalizeDeltaDegrees(10.0f, 350.0f) == -20);
+    CHECK(motor_logic::NormalizeDeltaDegrees(0.0f, 180.0f) == 180);
+    CHECK(motor_logic::NormalizeDeltaDegrees(0.0f, 0.2f) == 0);
+}
+
+void TestNetLan() {
+    CHECK(net_lan::IsPrivateIpv4Text("192.168.31.65"));
+    CHECK(net_lan::IsPrivateIpv4Text("10.0.0.1"));
+    CHECK(net_lan::IsPrivateIpv4Text("172.16.0.1"));
+    CHECK(net_lan::IsPrivateIpv4Text("172.31.255.254"));
+    CHECK(net_lan::IsPrivateIpv4Text("127.0.0.1"));
+    CHECK(!net_lan::IsPrivateIpv4Text("172.32.0.1"));
+    CHECK(!net_lan::IsPrivateIpv4Text("8.8.8.8"));
+    CHECK(!net_lan::IsPrivateIpv4Text("999.1.1.1"));
+    CHECK(!net_lan::IsPrivateIpv4Text("abc"));
+    CHECK(!net_lan::IsPrivateIpv4Text("192.168.1"));
+}
+
+void TestConfigValidate() {
+    config_validate::Pins p;
+    p.i2c_scl = 1; p.i2c_sda = 2;
+    p.hc595_ds = 5; p.hc595_shcp = 3; p.hc595_stcp = 4;
+    p.ws_main = 48; p.ws_sub = 7; p.vbat = 8;
+    config_validate::Limits lim;
+    lim.ws_main_count = 4;
+    lim.ws_sub_count = 2;
+
+    std::string err;
+    CHECK(config_validate::Validate(p, lim, err));
+
+    auto dup = p;
+    dup.vbat = 1;  // 与 SCL 冲突
+    CHECK(!config_validate::Validate(dup, lim, err));
+    CHECK(!err.empty());
+
+    auto bad = p;
+    bad.ws_sub = 99;
+    CHECK(!config_validate::Validate(bad, lim, err));
+
+    auto over = lim;
+    over.ws_main_count = 7;
+    CHECK(!config_validate::Validate(p, over, err));
+
+    auto zero = lim;
+    zero.ws_sub_count = 0;
+    CHECK(!config_validate::Validate(p, zero, err));
+}
+
+}  // namespace
+
+int main() {
+    TestOtaLogic();
+    TestCameraLimits();
+    TestMotorLogic();
+    TestNetLan();
+    TestConfigValidate();
+
+    if (g_failures == 0) {
+        std::cout << "ALL TESTS PASSED\n";
+        return 0;
+    }
+    std::cerr << g_failures << " CHECK(S) FAILED\n";
+    return 1;
+}

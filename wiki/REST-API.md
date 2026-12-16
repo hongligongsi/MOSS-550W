@@ -50,6 +50,40 @@ Web 管理后台监听 `:8080`，所有控制接口使用 POST 和 JSON。
 
 字段可能随版本增加，客户端应忽略未知字段。
 
+## GET /api/wakeword
+
+返回当前唤醒词配置：
+
+```json
+{
+  "ok": true,
+  "pinyin": "mo si",
+  "display": "MOSS",
+  "threshold": 20,
+  "applied": true,
+  "engine": "multinet",
+  "runtime_changeable": true
+}
+```
+
+`engine` 为 `wakenet-fixed` 时不可运行时改词，`runtime_changeable` 为 `false`。
+
+## POST /api/wakeword
+
+修改唤醒词，NVS 持久化 + 运行时应用：
+
+```json
+{ "pinyin": "ni hao mo si", "display": "MOSS", "threshold": 20 }
+```
+
+恢复默认 MOSS：
+
+```json
+{ "reset": true }
+```
+
+响应中的 `applied` 表示是否已在引擎即时生效。详见 [自定义唤醒词](Wake-Word)。
+
 ## POST /api/led
 
 切换灯效：
@@ -172,3 +206,177 @@ curl -X POST http://moss-admin.local:8080/api/skyeye \
   -H "Content-Type: application/json" \
   -d '{"running":true}'
 ```
+
+---
+
+## 鉴权（V3.0 起）
+
+除 `GET /` 与 `OPTIONS` 外，所有接口都需要登录后的会话 token：
+
+1. `POST /api/login`，请求体 `{"password":"moss-550w"}`（首次启动默认口令，立即用 `/api/password` 修改）。
+2. 响应返回 `{"ok":true,"token":"<32位十六进制>","ttl_s":1800}`，同时下发 `moss_token` HttpOnly Cookie。
+3. 后续请求任选其一携带 token：
+   - 请求头 `X-Auth-Token: <token>`
+   - 或浏览器自动携带的 Cookie `moss_token`
+4. 所有 `POST` 还必须带 CSRF 头 `X-Requested-With: MOSS-Admin`。
+
+未登录返回 `401`；缺少 CSRF 头、来源 IP 非局域网（`lan_only` 开启时）或处于只读模式时返回 `403`。
+
+```bash
+# 登录拿 token
+TOKEN=$(curl -s -X POST http://moss-admin.local:8080/api/login \
+  -H "Content-Type: application/json" -H "X-Requested-With: MOSS-Admin" \
+  -d '{"password":"moss-550w"}' | jq -r .token)
+
+# 带鉴权查询状态
+curl -H "X-Auth-Token: $TOKEN" http://moss-admin.local:8080/api/status
+
+# 带鉴权 + CSRF 执行写操作
+curl -X POST http://moss-admin.local:8080/api/led \
+  -H "Content-Type: application/json" -H "X-Auth-Token: $TOKEN" -H "X-Requested-With: MOSS-Admin" \
+  -d '{"effect":"breath","color":"#00ffff","period_ms":2000}'
+```
+
+## 新增接口
+
+### POST /api/logout
+
+注销当前会话令牌，清除 `moss_token` Cookie。
+
+### GET /api/security / POST /api/security
+
+读取或修改安全设置：
+
+```json
+{ "read_only": false, "lan_only": true }
+```
+
+- `read_only=true` 时除登录/注销外的所有 `POST` 返回 `403`；
+- `lan_only=true` 时非 RFC1918/回环来源返回 `403`。
+
+### POST /api/password
+
+修改管理员口令（口令加盐 SHA256 存 NVS，不存明文）：
+
+```json
+{ "old": "moss-550w", "new": "my-new-pass" }
+```
+
+### GET /api/logs
+
+返回最近 32 条后台操作日志与最近 32 条 MCP 工具调用日志：
+
+```json
+{
+  "ok": true,
+  "logs": [{"t": 12345, "ip": "192.168.31.20", "action": "led", "detail": "effect=breath", "ok": true}],
+  "mcp":  [{"t": 12340, "tool": "self.SkyEye.start", "detail": "started"}]
+}
+```
+
+### GET /api/config/export / POST /api/config/import
+
+导出/导入可持久化配置，字段包括：
+
+```json
+{
+  "wakeword": { "pinyin": "xiaoaitongxue", "display": "小爱同学", "threshold": 60 },
+  "camera":   { "resolution": "vga", "fps": 10, "quality": 16 },
+  "motor":    { "rpm": 5 },
+  "led":      { "red_breath_level": 0 },
+  "security": { "read_only": false, "lan_only": true },
+  "ota":      { "channel": "esp-550w-local", "board": "esp-550w" }
+}
+```
+
+导入时缺失字段保持原值；`camera` 修改会立即应用到摄像头。
+
+### GET /api/camera / POST /api/camera
+
+读取或修改摄像头参数：
+
+```json
+{ "resolution": "vga", "fps": 10, "quality": 16 }
+```
+
+- `resolution`：`qvga`(320x240) / `vga`(640x480) / `svga`(800x600) / `hd`(1280x720)
+- `fps`：5~25（天眼推流帧间隔）
+- `quality`：4~32（JPEG 质量，越小越清晰）
+
+### GET /api/track
+
+查询人形追踪状态：
+
+```json
+{
+  "ok": true,
+  "running": true,
+  "has_target": true,
+  "track_id": 1,
+  "cx": 0.52, "cy": 0.48,
+  "missed": 0,
+  "frames": 120,
+  "fps": 6.4,
+  "kp_x10": 60,
+  "threshold": 0.55
+}
+```
+
+- `running`：追踪任务是否运行；
+- `has_target` / `track_id`：是否锁定目标及其轨迹 ID；
+- `cx` / `cy`：目标中心（归一化 0~1）；
+- `fps`：实测帧率；`kp_x10`：PID 比例 ×10。
+
+### POST /api/track
+
+开启/关闭追踪或调整参数：
+
+```json
+{ "start": true }
+{ "start": false }
+{ "kp_x10": 60, "ki_x10": 0, "kd_x10": 15, "deadzone_x100": 6, "threshold_x100": 55 }
+```
+
+- `start`：1/true 开启,0/false 关闭；
+- `kp_x10`/`ki_x10`/`kd_x10`：PID 参数 ×10；
+- `deadzone_x100`：死区 ×100；
+- `threshold_x100`：检测置信度 ×100。
+
+详见[人形追踪](Person-Tracking)。
+
+---
+
+## 错误码约定
+
+MCP 工具返回统一以 `[E_XXX]` 开头，便于日志与自动化测试识别：
+
+| 前缀 | 含义 |
+|---|---|
+| `[E_INVALID_PARAM]` | 参数越界或格式错误 |
+| `[E_MOTOR_BUSY]` | 步进电机正忙 |
+| `[E_BUSY]` | 其他独占动作进行中 |
+| `[E_CONFLICT]` | 资源冲突（端口/摄像头/动作互斥） |
+| `[E_AUTH_FAILED]` | 口令或授权校验失败 |
+| `[E_NOT_RUNNING]` | 目标服务未运行 |
+| `[E_NOT_FOUND]` | 预设/配置项不存在 |
+| `[E_INTERNAL]` | 内部失败 |
+
+## 本地 OTA 接口（moss-ota.local）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/` | OTA 上传页（支持进度条、回滚按钮） |
+| GET | `/Now` | 当前固件信息（含 `channel`、`board`、`rollback_available`、`target_size`） |
+| GET | `/status` | 服务状态 + 上传进度（`ota_active` / `ota_written` / `ota_total` / `ota_percent` / `last_error`） |
+| POST | `/upload` | 上传固件（见下方校验规则） |
+| POST | `/rollback` | 回滚待确认固件（PENDING_VERIFY 状态） |
+
+`/upload` 校验规则：
+
+1. `Content-Length` 必须在合法范围：不小于镜像头 288 字节，不超过目标 OTA 分区容量（否则 `413`）；
+2. 镜像头魔数必须为 `0xE9` 且 `esp_app_desc_t` 魔数 `0xABCD5432` 正确（否则 `400`）；
+3. 固件工程名必须为 `MOSS-550W`，拒绝其它板型/官方固件混刷（否则 `400`）；
+4. 固件版本必须高于当前运行版本；同版本/降级需要 `X-OTA-Force: 1`（否则 `409`）；
+5. 可选请求头 `X-Firmware-SHA256`（64 位十六进制）做整包校验，不匹配则 `400` 并 abort；
+6. 写入完成需 `esp_ota_set_boot_partition` 成功才重启；失败路径全部 `esp_ota_abort`，不影响当前运行固件；
+7. 新固件启动后由 `LocalOtaConfirmBoot()` 标记有效并取消回滚；未确认前可通过 `/rollback` 回滚。

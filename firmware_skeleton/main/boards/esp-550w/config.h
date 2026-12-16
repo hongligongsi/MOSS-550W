@@ -119,4 +119,38 @@
 #endif
 #define ESP550W_HW_VERSION        "V3.0"
 
+// ---------- 本地 OTA 自定义通道（与官方云端 OTA 隔离）----------
+// 通道标识随 /Now、/status 与上传校验一起使用；客户端（ota_helper.py）必须匹配
+// OTA_CHANNEL_NAME 且固件工程名必须等于 OTA_PROJECT_NAME，避免与官方板型 OTA 混用。
+#define OTA_CHANNEL_NAME          "esp-550w-local"
+#define OTA_PROJECT_NAME          "MOSS-550W"
+#define OTA_DEFAULT_PORT          80
+#define OTA_FALLBACK_PORT         8080
+
+// ---------- Web 管理后台默认口令（首次启动时写入 NVS，可用 /api/password 修改）----------
+#define ADMIN_DEFAULT_PASSWORD    "moss-550w"
+
+// ---------- 人形追踪（本地 YOLO 行人检测 + 卡尔曼跟踪 + PID 云台）----------
+// 依赖 esp-dl 的 pedestrian_detect 组件（pico_s8_v1_s3 模型，435KB，S3 单帧约 113ms）。
+// 追踪默认关闭，避免占用摄像头/CPU；通过 Web 后台或 MCP 工具开启。
+#define TRACK_DEFAULT_ENABLED       false      // 开机是否自动开启追踪
+#define TRACK_INTERVAL_MS           150        // 检测周期（含解码+推理+后处理，≥130ms）
+#define TRACK_SCORE_THRESHOLD       0.55f      // 行人置信度阈值（官方默认 0.7，此处略放宽以便追踪）
+#define TRACK_TARGET_CLS            0          // pedestrian 模型只有一个类别，索引 0
+// ---- 卡尔曼/跟踪参数 ----
+#define TRACK_ASSOC_MAX_DIST        0.35f      // 目标关联最大归一化距离（超过则判为新目标）
+#define TRACK_MISS_MAX              5          // 连续丢失多少帧后删除轨迹（出口缓冲区）
+#define TRACK_KF_PROCESS_NOISE      0.08f      // 卡尔曼过程噪声（越大越相信观测，响应快）
+#define TRACK_KF_MEAS_NOISE         0.15f      // 卡尔曼测量噪声（越大越相信预测，更平滑）
+// ---- PID 云台控制参数 ----
+// 误差 = 目标框中心相对画面中心的归一化偏移（[-1,1]）；输出为单次转动角度（度）。
+#define TRACK_PID_KP                6.0f       // 比例：误差越大转得越多
+#define TRACK_PID_KI                0.0f       // 积分：默认关闭，避免步进电机累积过冲
+#define TRACK_PID_KD                1.5f       // 微分：抑制过冲与抖动
+#define TRACK_PID_DEADZONE          0.06f      // 死区：中心 ±6% 内不动作，防抖
+#define TRACK_PID_OUT_MAX           12.0f      // 单次输出角度上限（度），防止大跨度猛转
+#define TRACK_PID_I_MAX             6.0f       // 积分项限幅
+#define TRACK_FRAME_W              640        // 输入画面宽（VGA），用于中心归一化
+#define TRACK_FRAME_H              480        // 输入画面高（VGA）
+
 #endif // ESP_550W_CONFIG_H

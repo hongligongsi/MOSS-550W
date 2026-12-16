@@ -5,6 +5,7 @@
 - [Wiki 首页](Home)
 - [快速上手](Quick-Start)
 - [构建与烧录](Build-and-Flash)
+- [烧录与验证 MOSS 唤醒词](Flash-and-Verify-MOSS)
 - [常见问题](FAQ)
 
 ## 硬件与固件
@@ -18,10 +19,13 @@
 
 - [Web 管理后台](Web-Admin)
 - [天眼 MJPEG 推流](SkyEye-Streaming)
+- [自定义唤醒词](Wake-Word)
+- [人形追踪](Person-Tracking)
 - [REST API 参考](REST-API)
 
 ## 项目维护
 
 - [路线图](Roadmap)
+- [多上游版本兼容说明](Upstream-Compatibility)
 - [贡献指南](https://github.com/hongligongsi/MOSS-550W/blob/main/CONTRIBUTING.md)
 - [许可边界](https://github.com/hongligongsi/MOSS-550W/blob/main/THIRD_PARTY_NOTICES.md)

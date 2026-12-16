@@ -1,0 +1,149 @@
+diff --git a/main/audio/audio_engine.h b/main/audio/audio_engine.h
+index abc1310..7e1c296 100644
+--- a/main/audio/audio_engine.h
++++ b/main/audio/audio_engine.h
+@@ -30,6 +30,11 @@ public:
+     virtual std::string GetWakeWordModelName() const = 0;
+     virtual size_t GetFeedSize() const = 0;
+ 
++    // 运行时更新自定义唤醒词；默认不支持（Lite/WakeNet 引擎返回 false）
++    virtual bool UpdateWakeWord(const std::string& pinyin, const std::string& display, int threshold) {
++        return false;
++    }
++
+     virtual void OnWakeWordDetected(std::function<void(const std::string& wake_word)> callback) = 0;
+     virtual void OnOutput(std::function<void(std::vector<int16_t>&& data)> callback) = 0;
+     virtual void OnVadStateChange(std::function<void(bool speaking)> callback) = 0;
+diff --git a/main/audio/audio_service.cc b/main/audio/audio_service.cc
+index 2aeb7cc..f110117 100644
+--- a/main/audio/audio_service.cc
++++ b/main/audio/audio_service.cc
+@@ -658,6 +658,13 @@ std::string AudioService::GetWakeWordModelName() const {
+     return audio_engine_initialized_ ? audio_engine_->GetWakeWordModelName() : std::string{};
+ }
+ 
++bool AudioService::UpdateWakeWord(const std::string& pinyin, const std::string& display, int threshold) {
++    if (!audio_engine_initialized_ || !audio_engine_) {
++        return false;
++    }
++    return audio_engine_->UpdateWakeWord(pinyin, display, threshold);
++}
++
+ std::unique_ptr<AudioStreamPacket> AudioService::PopWakeWordPacket() {
+     auto packet = std::make_unique<AudioStreamPacket>();
+     if (audio_engine_ && audio_engine_->GetWakeWordOpus(packet->payload)) {
+diff --git a/main/audio/audio_service.h b/main/audio/audio_service.h
+index da6160b..cbfe7de 100644
+--- a/main/audio/audio_service.h
++++ b/main/audio/audio_service.h
+@@ -124,6 +124,8 @@ public:
+     const std::string& GetLastWakeWord() const;
+     std::vector<std::string> GetWakeWords() const;
+     std::string GetWakeWordModelName() const;
++    // 运行时更新自定义唤醒词（仅 MultiNet 自定义唤醒词引擎支持）
++    bool UpdateWakeWord(const std::string& pinyin, const std::string& display, int threshold);
+     bool IsVoiceDetected() const { return voice_detected_; }
+     bool IsIdle();
+     bool IsPlaybackIdle();
+diff --git a/main/audio/engines/afe_audio_engine.cc b/main/audio/engines/afe_audio_engine.cc
+index 27b230e..9fcd46c 100644
+--- a/main/audio/engines/afe_audio_engine.cc
++++ b/main/audio/engines/afe_audio_engine.cc
+@@ -322,6 +322,14 @@ std::vector<std::string> AfeAudioEngine::GetWakeWords() const {
+     return custom_wake_word_ ? custom_wake_word_->GetWakeWords() : wake_words_;
+ }
+ 
++bool AfeAudioEngine::UpdateWakeWord(const std::string& pinyin, const std::string& display, int threshold) {
++    if (!custom_wake_word_) {
++        ESP_LOGW(TAG, "UpdateWakeWord: MultiNet detector not active (current wake engine is WakeNet)");
++        return false;
++    }
++    return custom_wake_word_->UpdateWakeWord(pinyin, display, threshold);
++}
++
+ std::string AfeAudioEngine::GetWakeWordModelName() const {
+     // Expose the WakeNet id only when WakeNet is the active detector. When the
+     // model list carries a MultiNet model it takes precedence, and the startup
+diff --git a/main/audio/engines/afe_audio_engine.h b/main/audio/engines/afe_audio_engine.h
+index b6d0e79..f4f9376 100644
+--- a/main/audio/engines/afe_audio_engine.h
++++ b/main/audio/engines/afe_audio_engine.h
+@@ -39,6 +39,7 @@ public:
+     std::vector<std::string> GetWakeWords() const override;
+     std::string GetWakeWordModelName() const override;
+     size_t GetFeedSize() const override;
++    bool UpdateWakeWord(const std::string& pinyin, const std::string& display, int threshold) override;
+ 
+     void OnWakeWordDetected(std::function<void(const std::string& wake_word)> callback) override;
+     void OnOutput(std::function<void(std::vector<int16_t>&& data)> callback) override;
+diff --git a/main/audio/wake_words/custom_wake_word.cc b/main/audio/wake_words/custom_wake_word.cc
+index 8759ef4..5a19008 100644
+--- a/main/audio/wake_words/custom_wake_word.cc
++++ b/main/audio/wake_words/custom_wake_word.cc
+@@ -152,6 +152,50 @@ std::vector<std::string> CustomWakeWord::GetWakeWords() const {
+     return words;
+ }
+ 
++bool CustomWakeWord::UpdateWakeWord(const std::string& pinyin, const std::string& display, int threshold) {
++    if (multinet_model_data_ == nullptr || multinet_ == nullptr) {
++        ESP_LOGE(TAG, "UpdateWakeWord: MultiNet engine not ready");
++        return false;
++    }
++    if (pinyin.empty()) {
++        ESP_LOGE(TAG, "UpdateWakeWord: empty pinyin");
++        return false;
++    }
++    if (threshold < 1 || threshold > 99) {
++        threshold = 20;
++    }
++
++    // 与 detect 线程串行化：先停检测并清缓冲，避免更新命令词表时正在识别
++    {
++        std::lock_guard<std::mutex> lock(input_buffer_mutex_);
++        running_ = false;
++        input_buffer_.clear();
++
++        esp_mn_commands_clear();
++        commands_.clear();
++        commands_.push_back({pinyin, display.empty() ? pinyin : display, "wake"});
++        esp_err_t ret = esp_mn_commands_add(1, pinyin.c_str());
++        if (ret != ESP_OK) {
++            ESP_LOGE(TAG, "UpdateWakeWord: esp_mn_commands_add failed: %s", esp_err_to_name(ret));
++            return false;
++        }
++        esp_mn_error_t* err = esp_mn_commands_update();
++        if (err != nullptr) {
++            ESP_LOGE(TAG, "UpdateWakeWord: esp_mn_commands_update failed");
++            return false;
++        }
++        multinet_->clean(multinet_model_data_);
++        threshold_ = threshold / 100.0f;
++        multinet_->set_det_threshold(multinet_model_data_, threshold_);
++        last_detected_wake_word_.clear();
++
++        ESP_LOGI(TAG, "Wake word updated: pinyin=%s display=%s threshold=%d",
++                 pinyin.c_str(), display.c_str(), threshold);
++        running_ = true;
++    }
++    return true;
++}
++
+ void CustomWakeWord::Start() {
+     running_ = true;
+ }
+diff --git a/main/audio/wake_words/custom_wake_word.h b/main/audio/wake_words/custom_wake_word.h
+index 9284cc4..9553c4e 100644
+--- a/main/audio/wake_words/custom_wake_word.h
++++ b/main/audio/wake_words/custom_wake_word.h
+@@ -37,6 +37,11 @@ public:
+     const std::string& GetLastDetectedWakeWord() const { return last_detected_wake_word_; }
+     std::vector<std::string> GetWakeWords() const override;
+ 
++    // 运行时更新自定义唤醒词（NORA/550W 板型扩展）
++    // pinyin: 拼音命令词，如 "mo si"；display: 唤醒后播报/显示文本；threshold: 1-99，越小越灵敏
++    // 返回 false 表示 MultiNet 引擎未就绪（当前不是自定义唤醒词模式）
++    bool UpdateWakeWord(const std::string& pinyin, const std::string& display, int threshold);
++
+ private:
+     struct Command {
+         std::string command;

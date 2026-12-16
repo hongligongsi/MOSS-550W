@@ -8,13 +8,23 @@
 // ============================================================================
 #include "admin_server.h"
 #include "admin_page.h"
+#include "admin_auth.h"
+#include "action_guard.h"
+#include "board_info.h"
+#include "camera_config.h"
+#include "camera_limits.h"
 #include "config.h"
 #include "application.h"
 #include "power_manager.h"
 #include "stepper_motor.h"
+#include "wake_word_config.h"
+#include "person_track.h"
 #include "ws2812_led.h"
 #include "mcp_tools/mcp_skyeye.h"
+#include "mcp_log.h"
 #include "skyeye_stream.h"
+
+#include <lwip/sockets.h>         // getpeername / inet_ntop：读取来源 IP
 
 #include <esp_log.h>
 #include <esp_err.h>
@@ -125,26 +135,117 @@ std::string GetLocalIp() {
 }
 
 // ============================================================================
+// 安全辅助：来源 IP、会话 token、CSRF、统一鉴权
+// ============================================================================
+// 通过 socket getpeername 取来源 IPv4；失败返回 "unknown"
+std::string GetPeerIp(httpd_req_t* req) {
+    int sock = httpd_req_to_sockfd(req);
+    if (sock < 0) return "unknown";
+    struct sockaddr_in addr;
+    socklen_t len = sizeof(addr);
+    if (getpeername(sock, reinterpret_cast<struct sockaddr*>(&addr), &len) != 0) {
+        return "unknown";
+    }
+    char buf[16];
+    if (inet_ntop(AF_INET, &addr.sin_addr, buf, sizeof(buf)) == nullptr) return "unknown";
+    return std::string(buf);
+}
+
+// 从请求头 X-Auth-Token 或 Cookie: moss_token=... 提取会话令牌
+std::string GetRequestToken(httpd_req_t* req) {
+    char buf[64];
+    if (httpd_req_get_hdr_value_str(req, "X-Auth-Token", buf, sizeof(buf)) == ESP_OK) {
+        buf[sizeof(buf) - 1] = '\0';
+        return std::string(buf);
+    }
+    char cookie[256];
+    if (httpd_req_get_hdr_value_str(req, "Cookie", cookie, sizeof(cookie)) == ESP_OK) {
+        cookie[sizeof(cookie) - 1] = '\0';
+        const char* p = std::strstr(cookie, "moss_token=");
+        if (p != nullptr) {
+            p += 11;
+            const char* end = p;
+            while (*end != '\0' && *end != ';' && *end != ' ') ++end;
+            return std::string(p, static_cast<size_t>(end - p));
+        }
+    }
+    return std::string();
+}
+
+bool HasCsrfHeader(httpd_req_t* req) {
+    char hdr[32];
+    if (httpd_req_get_hdr_value_str(req, "X-Requested-With", hdr, sizeof(hdr)) != ESP_OK) {
+        return false;
+    }
+    hdr[sizeof(hdr) - 1] = '\0';
+    return std::strcmp(hdr, "MOSS-Admin") == 0;
+}
+
+esp_err_t SendStatusError(httpd_req_t* req, const char* status, const char* message) {
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", false);
+    cJSON_AddStringToObject(root, "message", message);
+    httpd_resp_set_status(req, status);
+    return SendJson(req, root);
+}
+
+bool IsLanAllowed(httpd_req_t* req) {
+    auto& auth = AdminAuth::GetInstance();
+    if (!auth.IsLanOnly()) return true;
+    const std::string ip = GetPeerIp(req);
+    if (ip == "unknown") return true;   // 取不到来源时不误杀
+    return AdminAuth::IsLanIp(ip);
+}
+
+// 统一鉴权入口：write_op=true 表示会改变设备状态（要求 CSRF 头且非只读模式）
+bool RequireAuth(httpd_req_t* req, bool write_op) {
+    auto& auth = AdminAuth::GetInstance();
+    if (!IsLanAllowed(req)) {
+        SendStatusError(req, "403 Forbidden", "source IP not allowed (LAN only)");
+        return false;
+    }
+    if (!auth.ValidateToken(GetRequestToken(req))) {
+        SendStatusError(req, "401 Unauthorized", "unauthorized: login required");
+        return false;
+    }
+    if (write_op) {
+        if (!HasCsrfHeader(req)) {
+            SendStatusError(req, "403 Forbidden", "csrf check failed: missing X-Requested-With");
+            return false;
+        }
+        if (auth.IsReadOnly()) {
+            SendStatusError(req, "403 Forbidden", "read-only mode enabled");
+            return false;
+        }
+    }
+    return true;
+}
+
+// ============================================================================
 // OPTIONS /* —— 跨域预检（CORS preflight）
 // ============================================================================
 // 浏览器从电脑上的静态预览页 fetch 真机接口时，POST 带 application/json
 // 属于"非简单请求"，会先发 OPTIONS 预检。若设备不响应，POST 会被浏览器拦截。
 // 这里对任意路径的 OPTIONS 统一返回允许的头与方法，使静态页可直连真机。
-// 安全提示：本后台无鉴权，仅应在可信局域网内使用；生产环境请加 token 校验。
+// 安全提示：除 OPTIONS 与页面本身外，所有接口都需要登录后的 X-Auth-Token。
 esp_err_t HandleOptions(httpd_req_t* req) {
     httpd_resp_set_status(req, "204 No Content");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-    httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Headers",
+                       "Content-Type, X-Auth-Token, X-Requested-With, X-OTA-Force, X-Firmware-SHA256");
     httpd_resp_set_hdr(req, "Access-Control-Max-Age", "86400");
     httpd_resp_set_hdr(req, "Content-Length", "0");
     return httpd_resp_send(req, nullptr, 0);
 }
 
 // ============================================================================
-// GET / —— 管理界面
+// GET / —— 管理界面（公开，仅受仅局域网开关约束）
 // ============================================================================
 esp_err_t HandleRoot(httpd_req_t* req) {
+    if (!IsLanAllowed(req)) {
+        return SendStatusError(req, "403 Forbidden", "source IP not allowed (LAN only)");
+    }
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, ADMIN_PAGE_HTML, HTTPD_RESP_USE_STRLEN);
@@ -200,6 +301,7 @@ std::string FormatUptime() {
 //          MossLedStrip / mcp_skyeye 五个单例，此处只读不写，无副作用。
 // ---------------------------------------------------------------------------
 esp_err_t HandleStatus(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
     cJSON* root = cJSON_CreateObject();
 
     auto& app = Application::GetInstance();
@@ -219,12 +321,21 @@ esp_err_t HandleStatus(httpd_req_t* req) {
     cJSON_AddStringToObject(root, "ip", GetLocalIp().c_str());
     cJSON_AddStringToObject(root, "board", ESP550W_BOARD_TYPE);
 
+    // 摄像头配置与独占动作持有者
+    cJSON* cam = cJSON_Parse(CameraConfig::GetInstance().ToJson().c_str());
+    if (cam != nullptr) cJSON_AddItemToObject(root, "camera", cam);
+    std::string action_owner = ActionGuard::GetInstance().Owner();
+    cJSON_AddStringToObject(root, "action_owner", action_owner.c_str());
+
     float h = 0, v = 0;
     StepperMotor::GetInstance().GetAngles(h, v);
     cJSON* motor = cJSON_CreateObject();
     cJSON_AddNumberToObject(motor, "horizontal", h);
     cJSON_AddNumberToObject(motor, "vertical", v);
     cJSON_AddBoolToObject(motor, "busy", StepperMotor::GetInstance().IsBusy());
+    cJSON_AddBoolToObject(motor, "horizontal_busy", StepperMotor::GetInstance().IsAxisBusy(StepperMotor::Axis::Horizontal));
+    cJSON_AddBoolToObject(motor, "vertical_busy", StepperMotor::GetInstance().IsAxisBusy(StepperMotor::Axis::Vertical));
+    cJSON_AddNumberToObject(motor, "rpm", StepperMotor::GetInstance().GetSpeed());
     cJSON_AddItemToObject(root, "motor", motor);
 
     cJSON* led = cJSON_CreateObject();
@@ -241,6 +352,10 @@ esp_err_t HandleStatus(httpd_req_t* req) {
     cJSON* ver = cJSON_CreateObject();
     cJSON_AddStringToObject(ver, "firmware", FW_VERSION);              // 复刻固件版本
     cJSON_AddStringToObject(ver, "hardware", ESP550W_HW_VERSION);      // 硬件板型版本
+    std::string hw_detected = DetectHardwareVersion();
+    cJSON_AddStringToObject(ver, "hardware_detected", hw_detected.c_str()); // 按批次标记推断的版本
+    std::string board_marker = ReadBoardMarker();
+    cJSON_AddStringToObject(ver, "board_marker", board_marker.c_str());     // 硬件批次标记（空=未写）
     cJSON_AddStringToObject(ver, "idf", esp_get_idf_version());        // ESP-IDF 版本
     cJSON_AddStringToObject(ver, "board", ESP550W_BOARD_TYPE);         // 板型标识
     cJSON_AddItemToObject(root, "version", ver);
@@ -273,6 +388,118 @@ esp_err_t HandleStatus(httpd_req_t* req) {
 }
 
 // ============================================================================
+// GET /api/wakeword —— 查询当前唤醒词配置
+// ============================================================================
+esp_err_t HandleWakeWordGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    std::string json = WakeWordConfig::GetInstance().GetJson();
+    cJSON* root = cJSON_Parse(json.c_str());
+    if (root == nullptr) return SendError(req, "wake word config unavailable");
+    cJSON_AddBoolToObject(root, "ok", true);
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// POST /api/wakeword —— 修改唤醒词（NVS 持久化 + 运行时应用）
+// body: { pinyin, display, threshold }  或  { reset: true }
+// ============================================================================
+esp_err_t HandleWakeWordPost(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    cJSON* body = ReadJsonBody(req);
+    if (body == nullptr) return SendError(req, "invalid JSON");
+
+    bool applied = false;
+    bool saved = false;
+    if (GetJsonInt(body, "reset", 0) != 0) {
+        saved = WakeWordConfig::GetInstance().ResetToDefault(applied);
+    } else {
+        const char* pinyin = GetJsonString(body, "pinyin", "");
+        const char* display = GetJsonString(body, "display", "");
+        int threshold = GetJsonInt(body, "threshold", WakeWordConfig::DefaultThreshold());
+        saved = WakeWordConfig::GetInstance().SaveAndApply(pinyin, display, threshold, applied);
+    }
+    cJSON_Delete(body);
+
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "wakeword",
+                                 saved ? "saved" : "failed", saved);
+    if (!saved) return SendError(req, "save failed (empty pinyin?)");
+
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "applied", applied);
+    cJSON_AddStringToObject(root, "message", applied
+        ? "wake word saved and applied"
+        : "wake word saved; MultiNet engine not active, takes effect after rebuild/switch");
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// GET /api/track —— 查询人形追踪状态
+// ============================================================================
+esp_err_t HandleTrackGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    TrackStatus st = PersonTrack::GetInstance().GetStatus();
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "running", st.running);
+    cJSON_AddBoolToObject(root, "has_target", st.has_target);
+    cJSON_AddNumberToObject(root, "track_id", st.track_id);
+    cJSON_AddNumberToObject(root, "cx", st.cx);
+    cJSON_AddNumberToObject(root, "cy", st.cy);
+    cJSON_AddNumberToObject(root, "missed", st.missed);
+    cJSON_AddNumberToObject(root, "frames", (double)st.frames);
+    cJSON_AddNumberToObject(root, "fps", st.fps_x100 / 100.0);
+    // PID 参数用 ×100 的整数传出，前端再除以 100（cJSON 浮点也可，这里统一整数更稳）
+    cJSON_AddNumberToObject(root, "kp_x100", (int)(st.kp * 100));
+    cJSON_AddNumberToObject(root, "ki_x100", (int)(st.ki * 100));
+    cJSON_AddBoolToObject(root, "available", true);
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// POST /api/track —— 控制人形追踪
+// body: { start:true/false } 开/停；或 PID/检测参数：
+//       { kp_x10, ki_x10, kd_x10, deadzone_x100, threshold_x100 }
+// 数值统一用整数放大传递，避免引入浮点解析 helper。
+// ============================================================================
+esp_err_t HandleTrackPost(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    cJSON* body = ReadJsonBody(req);
+    if (body == nullptr) return SendError(req, "invalid JSON");
+
+    auto& track = PersonTrack::GetInstance();
+    bool start = GetJsonInt(body, "start", -1);
+    if (start == 1) {
+        esp_err_t err = track.Start();
+        if (err != ESP_OK) { cJSON_Delete(body); return SendError(req, "track start failed (camera?)"); }
+    } else if (start == 0) {
+        track.Stop();
+    }
+
+    // 可选：检测阈值（整数百分比，如 55 表示 0.55）
+    if (cJSON_HasObjectItem(body, "threshold_x100")) {
+        int t = GetJsonInt(body, "threshold_x100", 55);
+        track.SetScoreThreshold(t / 100.0f);
+    }
+    // 可选：PID 参数（×10，如 kp_x10=60 表示 6.0）
+    if (cJSON_HasObjectItem(body, "kp_x10") || cJSON_HasObjectItem(body, "deadzone_x100")) {
+        int kp = GetJsonInt(body, "kp_x10", 60);
+        int ki = GetJsonInt(body, "ki_x10", 0);
+        int kd = GetJsonInt(body, "kd_x10", 15);
+        int dz = GetJsonInt(body, "deadzone_x100", 6);
+        track.SetPidGains(kp / 10.0f, ki / 10.0f, kd / 10.0f, dz / 100.0f);
+    }
+    cJSON_Delete(body);
+
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "track",
+                                 start == 1 ? "start" : "config", true);
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddStringToObject(root, "message", "track config applied");
+    return SendJson(req, root);
+}
+
+// ============================================================================
 // POST /api/led —— 灯效控制
 // ============================================================================
 // ---------------------------------------------------------------------------
@@ -285,6 +512,7 @@ esp_err_t HandleStatus(httpd_req_t* req) {
 // 注意：天眼红灯覆盖层优先级更高，灯效命令可能被红灯遮住，属原厂设计。
 // ---------------------------------------------------------------------------
 esp_err_t HandleLed(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
     cJSON* body = ReadJsonBody(req);
     if (body == nullptr) return SendError(req, "invalid JSON");
 
@@ -307,6 +535,8 @@ esp_err_t HandleLed(httpd_req_t* req) {
 
     MossLedStrip::GetInstance().PlayEffect(e, color, period, true);
     cJSON_Delete(body);
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "led",
+                                 std::string("effect=") + effect, true);
     return SendJson(req, MakeOk("led effect applied"));
 }
 
@@ -314,6 +544,7 @@ esp_err_t HandleLed(httpd_req_t* req) {
 // POST /api/led/red —— 天眼红色呼吸等级（反编译 FUN_4201b418）
 // ============================================================================
 esp_err_t HandleLedRed(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
     cJSON* body = ReadJsonBody(req);
     if (body == nullptr) return SendError(req, "invalid JSON");
     int level = GetJsonInt(body, "level", 0);
@@ -323,6 +554,8 @@ esp_err_t HandleLedRed(httpd_req_t* req) {
     }
     MossLedStrip::GetInstance().SetRedBreathLevel(level);
     cJSON_Delete(body);
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "led/red",
+                                 std::string("level=") + std::to_string(level), true);
     return SendJson(req, MakeOk("red breath level set"));
 }
 
@@ -330,6 +563,7 @@ esp_err_t HandleLedRed(httpd_req_t* req) {
 // POST /api/motor —— 电机旋转
 // ============================================================================
 esp_err_t HandleMotor(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
     cJSON* body = ReadJsonBody(req);
     if (body == nullptr) return SendError(req, "invalid JSON");
 
@@ -347,6 +581,8 @@ esp_err_t HandleMotor(httpd_req_t* req) {
                   dir < 0 ? StepperMotor::DIR_NEG : StepperMotor::DIR_POS);
     cJSON_Delete(body);
 
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "motor",
+        std::string("axis=") + axis + " angle=" + std::to_string(angle), ok);
     if (!ok) return SendError(req, "motor busy or invalid angle");
     return SendJson(req, MakeOk("motor rotating"));
 }
@@ -355,6 +591,7 @@ esp_err_t HandleMotor(httpd_req_t* req) {
 // POST /api/motor/stop —— 停止电机
 // ============================================================================
 esp_err_t HandleMotorStop(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
     cJSON* body = ReadJsonBody(req);
     const char* axis = (body != nullptr) ? GetJsonString(body, "axis", "b") : "b";
     StepperMotor::Axis a = StepperMotor::Axis::Both;
@@ -363,6 +600,8 @@ esp_err_t HandleMotorStop(httpd_req_t* req) {
     if (body != nullptr) cJSON_Delete(body);
 
     StepperMotor::GetInstance().StopMotor(a);
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "motor/stop",
+                                 std::string("axis=") + axis, true);
     return SendJson(req, MakeOk("motor stopped"));
 }
 
@@ -370,12 +609,16 @@ esp_err_t HandleMotorStop(httpd_req_t* req) {
 // POST /api/skyeye —— 天眼开关（与 MCP 工具共用同一状态与红灯联动）
 // ============================================================================
 esp_err_t HandleSkyEye(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
     cJSON* body = ReadJsonBody(req);
     if (body == nullptr) return SendError(req, "invalid JSON");
     bool start = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "start"));
     cJSON_Delete(body);
 
-    if (!SetSkyEyeRunning(start)) {
+    bool ok = SetSkyEyeRunning(start);
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "skyeye",
+                                 start ? "start" : "stop", ok);
+    if (!ok) {
         return SendError(req, "skyeye start failed: camera unavailable or port 80 busy");
     }
     return SendJson(req, MakeOk(start ? "skyeye started" : "skyeye stopped"));
@@ -385,6 +628,8 @@ esp_err_t HandleSkyEye(httpd_req_t* req) {
 // POST /api/reboot —— 重启
 // ============================================================================
 esp_err_t HandleReboot(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "reboot", "requested", true);
     cJSON* root = MakeOk("rebooting");
     SendJson(req, root);
     // 延迟重启，先让 HTTP 响应发出去
@@ -394,19 +639,301 @@ esp_err_t HandleReboot(httpd_req_t* req) {
     return ESP_OK;
 }
 
+// ============================================================================
+// POST /api/login —— 管理员口令登录，返回会话 token 并下发 HttpOnly Cookie
+// body: { "password": "..." }
+// ============================================================================
+esp_err_t HandleLogin(httpd_req_t* req) {
+    auto& auth = AdminAuth::GetInstance();
+    if (!IsLanAllowed(req)) {
+        return SendStatusError(req, "403 Forbidden", "source IP not allowed (LAN only)");
+    }
+    const std::string ip = GetPeerIp(req);
+    cJSON* body = ReadJsonBody(req);
+    if (body == nullptr) return SendError(req, "invalid JSON");
+    std::string pwd = GetJsonString(body, "password", "");
+    cJSON_Delete(body);
+
+    if (!auth.CheckPassword(pwd)) {
+        auth.Log(ip, "login", "bad password", false);
+        return SendStatusError(req, "401 Unauthorized", "invalid password");
+    }
+    const std::string token = auth.IssueToken();
+    auth.Log(ip, "login", "success", true);
+
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddStringToObject(root, "token", token.c_str());
+    cJSON_AddNumberToObject(root, "ttl_s", 1800);
+    char cookie[96];
+    snprintf(cookie, sizeof(cookie), "moss_token=%s; Path=/; HttpOnly; SameSite=Strict",
+             token.c_str());
+    httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// POST /api/logout —— 注销当前会话令牌
+// ============================================================================
+esp_err_t HandleLogout(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    auto& auth = AdminAuth::GetInstance();
+    auth.RevokeToken(GetRequestToken(req));
+    auth.Log(GetPeerIp(req), "logout", "ok", true);
+    httpd_resp_set_hdr(req, "Set-Cookie",
+                       "moss_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+    return SendJson(req, MakeOk("logged out"));
+}
+
+// ============================================================================
+// GET /api/security —— 安全设置（只读模式 / 仅局域网 / 活跃会话数）
+// ============================================================================
+esp_err_t HandleSecurityGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    cJSON* root = cJSON_Parse(AdminAuth::GetInstance().SettingsToJson().c_str());
+    if (root == nullptr) return SendError(req, "settings unavailable");
+    return SendJson(req, root);
+}
+
+// POST /api/security —— 修改只读模式 / 仅局域网开关
+// body: { "read_only": bool, "lan_only": bool }（字段可选）
+esp_err_t HandleSecurityPost(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    cJSON* body = ReadJsonBody(req);
+    if (body == nullptr) return SendError(req, "invalid JSON");
+    auto& auth = AdminAuth::GetInstance();
+    bool changed = false;
+    cJSON* ro = cJSON_GetObjectItemCaseSensitive(body, "read_only");
+    if (cJSON_IsBool(ro)) { auth.SetReadOnly(cJSON_IsTrue(ro)); changed = true; }
+    cJSON* lo = cJSON_GetObjectItemCaseSensitive(body, "lan_only");
+    if (cJSON_IsBool(lo)) { auth.SetLanOnly(cJSON_IsTrue(lo)); changed = true; }
+    cJSON_Delete(body);
+
+    auth.Log(GetPeerIp(req), "security", changed ? "updated" : "no change", changed);
+    cJSON* root = cJSON_Parse(auth.SettingsToJson().c_str());
+    if (root == nullptr) return SendError(req, "settings unavailable");
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// POST /api/password —— 修改管理员口令（body: { old, new }）
+// ============================================================================
+esp_err_t HandlePasswordPost(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    cJSON* body = ReadJsonBody(req);
+    if (body == nullptr) return SendError(req, "invalid JSON");
+    std::string old_pwd = GetJsonString(body, "old", "");
+    std::string new_pwd = GetJsonString(body, "new", "");
+    cJSON_Delete(body);
+
+    auto& auth = AdminAuth::GetInstance();
+    const std::string ip = GetPeerIp(req);
+    if (!auth.ChangePassword(old_pwd, new_pwd)) {
+        auth.Log(ip, "password", "change failed", false);
+        return SendStatusError(req, "400 Bad Request",
+                               "old password wrong or new password too short (>=4)");
+    }
+    auth.Log(ip, "password", "changed", true);
+    return SendJson(req, MakeOk("password changed"));
+}
+
+// ============================================================================
+// GET /api/logs —— 操作日志 + MCP 工具调用日志
+// ============================================================================
+esp_err_t HandleLogsGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON* logs = cJSON_Parse(AdminAuth::GetInstance().LogsToJson().c_str());
+    cJSON_AddItemToObject(root, "logs", logs != nullptr ? logs : cJSON_CreateArray());
+    cJSON* mcp = cJSON_Parse(McpLogToJson().c_str());
+    cJSON_AddItemToObject(root, "mcp", mcp != nullptr ? mcp : cJSON_CreateArray());
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// GET /api/config/export —— 导出可持久化配置
+// ============================================================================
+esp_err_t HandleConfigExport(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    auto& wake = WakeWordConfig::GetInstance();
+    auto& auth = AdminAuth::GetInstance();
+
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+
+    cJSON* ww = cJSON_CreateObject();
+    cJSON_AddStringToObject(ww, "pinyin", wake.GetPinyin().c_str());
+    cJSON_AddStringToObject(ww, "display", wake.GetDisplay().c_str());
+    cJSON_AddNumberToObject(ww, "threshold", wake.GetThreshold());
+    cJSON_AddItemToObject(root, "wakeword", ww);
+
+    cJSON* cam = cJSON_Parse(CameraConfig::GetInstance().ToJson().c_str());
+    if (cam != nullptr) cJSON_AddItemToObject(root, "camera", cam);
+
+    cJSON* mot = cJSON_CreateObject();
+    cJSON_AddNumberToObject(mot, "rpm", StepperMotor::GetInstance().GetSpeed());
+    cJSON_AddItemToObject(root, "motor", mot);
+
+    cJSON* led = cJSON_CreateObject();
+    cJSON_AddNumberToObject(led, "red_breath_level",
+                            MossLedStrip::GetInstance().GetRedBreathLevel());
+    cJSON_AddItemToObject(root, "led", led);
+
+    cJSON* sec = cJSON_CreateObject();
+    cJSON_AddBoolToObject(sec, "read_only", auth.IsReadOnly());
+    cJSON_AddBoolToObject(sec, "lan_only", auth.IsLanOnly());
+    cJSON_AddItemToObject(root, "security", sec);
+
+    cJSON* ota = cJSON_CreateObject();
+    cJSON_AddStringToObject(ota, "channel", OTA_CHANNEL_NAME);
+    cJSON_AddStringToObject(ota, "board", ESP550W_BOARD_TYPE);
+    cJSON_AddItemToObject(root, "ota", ota);
+
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// POST /api/config/import —— 导入配置（字段缺失则保持原值）
+// ============================================================================
+esp_err_t HandleConfigImport(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    cJSON* body = ReadJsonBody(req);
+    if (body == nullptr) return SendError(req, "invalid JSON");
+    auto& auth = AdminAuth::GetInstance();
+    const std::string ip = GetPeerIp(req);
+
+    cJSON* ww = cJSON_GetObjectItemCaseSensitive(body, "wakeword");
+    if (cJSON_IsObject(ww)) {
+        const char* pinyin = GetJsonString(ww, "pinyin", "");
+        const char* display = GetJsonString(ww, "display", "");
+        int threshold = GetJsonInt(ww, "threshold", WakeWordConfig::DefaultThreshold());
+        bool applied = false;
+        if (pinyin[0] != '\0') {
+            WakeWordConfig::GetInstance().SaveAndApply(pinyin, display, threshold, applied);
+        }
+    }
+
+    cJSON* cam = cJSON_GetObjectItemCaseSensitive(body, "camera");
+    if (cJSON_IsObject(cam)) {
+        camera_limits::Settings s = CameraConfig::GetInstance().Get();
+        const char* res = GetJsonString(cam, "resolution", "");
+        int parsed = 0;
+        if (res[0] != '\0' && camera_limits::ParseResolutionName(res, parsed)) {
+            s.resolution = parsed;
+        }
+        if (cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(cam, "fps"))) {
+            s.fps = GetJsonInt(cam, "fps", s.fps);
+        }
+        if (cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(cam, "quality"))) {
+            s.quality = GetJsonInt(cam, "quality", s.quality);
+        }
+        CameraConfig::GetInstance().Update(s);
+        CameraConfig::GetInstance().ApplyToCurrent();
+    }
+
+    cJSON* mot = cJSON_GetObjectItemCaseSensitive(body, "motor");
+    if (cJSON_IsObject(mot) &&
+        cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(mot, "rpm"))) {
+        StepperMotor::GetInstance().SetSpeed(
+            static_cast<uint8_t>(GetJsonInt(mot, "rpm", 5)));
+    }
+
+    cJSON* led = cJSON_GetObjectItemCaseSensitive(body, "led");
+    if (cJSON_IsObject(led) &&
+        cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(led, "red_breath_level"))) {
+        int level = GetJsonInt(led, "red_breath_level", 0);
+        if (level >= 0 && level <= 2) MossLedStrip::GetInstance().SetRedBreathLevel(level);
+    }
+
+    cJSON* sec = cJSON_GetObjectItemCaseSensitive(body, "security");
+    if (cJSON_IsObject(sec)) {
+        cJSON* ro = cJSON_GetObjectItemCaseSensitive(sec, "read_only");
+        if (cJSON_IsBool(ro)) auth.SetReadOnly(cJSON_IsTrue(ro));
+        cJSON* lo = cJSON_GetObjectItemCaseSensitive(sec, "lan_only");
+        if (cJSON_IsBool(lo)) auth.SetLanOnly(cJSON_IsTrue(lo));
+    }
+
+    cJSON_Delete(body);
+    auth.Log(ip, "config-import", "applied", true);
+    return SendJson(req, MakeOk("config imported"));
+}
+
+// ============================================================================
+// GET /api/camera —— 查询摄像头可配置参数
+// POST /api/camera —— 修改分辨率/帧率/画质（body: { resolution, fps, quality }）
+// ============================================================================
+esp_err_t HandleCameraGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    cJSON* root = cJSON_Parse(CameraConfig::GetInstance().ToJson().c_str());
+    if (root == nullptr) return SendError(req, "camera config unavailable");
+    cJSON_AddBoolToObject(root, "ok", true);
+    return SendJson(req, root);
+}
+
+esp_err_t HandleCameraPost(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    cJSON* body = ReadJsonBody(req);
+    if (body == nullptr) return SendError(req, "invalid JSON");
+
+    camera_limits::Settings s = CameraConfig::GetInstance().Get();
+    const char* res = GetJsonString(body, "resolution", "");
+    if (res[0] != '\0') {
+        int parsed = 0;
+        if (!camera_limits::ParseResolutionName(res, parsed)) {
+            cJSON_Delete(body);
+            return SendError(req, "invalid resolution (qvga/vga/svga/hd)");
+        }
+        s.resolution = parsed;
+    }
+    if (cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(body, "fps"))) {
+        s.fps = GetJsonInt(body, "fps", s.fps);
+    }
+    if (cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(body, "quality"))) {
+        s.quality = GetJsonInt(body, "quality", s.quality);
+    }
+    cJSON_Delete(body);
+
+    s = camera_limits::Clamp(s);
+    CameraConfig::GetInstance().Update(s);
+    bool applied = CameraConfig::GetInstance().ApplyToCurrent();
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "camera",
+                                 CameraConfig::GetInstance().ToJson(), true);
+
+    cJSON* root = cJSON_Parse(CameraConfig::GetInstance().ToJson().c_str());
+    if (root == nullptr) return SendError(req, "camera config unavailable");
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "applied", applied);
+    return SendJson(req, root);
+}
+
 // ---- URI 注册表 ----
 // 只给前 4 个字段（不同 IDF 版本该结构体尾部字段数不同，剩余自动零初始化）
 httpd_uri_t kUris[] = {
     // 通配 OPTIONS 放最前：预检请求命中它，其余方法继续匹配具体路由
-    { "/*",              HTTP_OPTIONS, HandleOptions, nullptr },
-    { "/",               HTTP_GET,  HandleRoot,      nullptr },
-    { "/api/status",     HTTP_GET,  HandleStatus,    nullptr },
-    { "/api/led",        HTTP_POST, HandleLed,       nullptr },
-    { "/api/led/red",    HTTP_POST, HandleLedRed,    nullptr },
-    { "/api/motor",      HTTP_POST, HandleMotor,     nullptr },
-    { "/api/motor/stop", HTTP_POST, HandleMotorStop, nullptr },
-    { "/api/skyeye",     HTTP_POST, HandleSkyEye,    nullptr },
-    { "/api/reboot",     HTTP_POST, HandleReboot,    nullptr },
+    { "/*",                HTTP_OPTIONS, HandleOptions,      nullptr },
+    { "/",                 HTTP_GET,     HandleRoot,         nullptr },
+    { "/api/login",        HTTP_POST,    HandleLogin,        nullptr },
+    { "/api/logout",       HTTP_POST,    HandleLogout,       nullptr },
+    { "/api/status",       HTTP_GET,     HandleStatus,       nullptr },
+    { "/api/wakeword",     HTTP_GET,     HandleWakeWordGet,  nullptr },
+    { "/api/wakeword",     HTTP_POST,    HandleWakeWordPost, nullptr },
+    { "/api/track",        HTTP_GET,     HandleTrackGet,     nullptr },
+    { "/api/track",        HTTP_POST,    HandleTrackPost,    nullptr },
+    { "/api/led",          HTTP_POST,    HandleLed,          nullptr },
+    { "/api/led/red",      HTTP_POST,    HandleLedRed,       nullptr },
+    { "/api/motor",        HTTP_POST,    HandleMotor,        nullptr },
+    { "/api/motor/stop",   HTTP_POST,    HandleMotorStop,    nullptr },
+    { "/api/skyeye",       HTTP_POST,    HandleSkyEye,       nullptr },
+    { "/api/reboot",       HTTP_POST,    HandleReboot,       nullptr },
+    { "/api/security",     HTTP_GET,     HandleSecurityGet,  nullptr },
+    { "/api/security",     HTTP_POST,    HandleSecurityPost, nullptr },
+    { "/api/password",     HTTP_POST,    HandlePasswordPost, nullptr },
+    { "/api/logs",         HTTP_GET,     HandleLogsGet,      nullptr },
+    { "/api/config/export", HTTP_GET,    HandleConfigExport, nullptr },
+    { "/api/config/import", HTTP_POST,   HandleConfigImport, nullptr },
+    { "/api/camera",       HTTP_GET,     HandleCameraGet,    nullptr },
+    { "/api/camera",       HTTP_POST,    HandleCameraPost,   nullptr },
 };
 
 }  // namespace
@@ -424,7 +951,7 @@ AdminServer& AdminServer::GetInstance() {
 // 配置要点：
 //   server_port        = 8080（避开原厂 :80 的配网 portal 与 OTA 上传页）
 //   uri_match_fn       = 通配符匹配
-//   max_uri_handlers   = 12（当前 8 条，留余量）
+//   max_uri_handlers   = 24（当前 23 条，留余量）
 //   stack_size         = 6144（cJSON 解析 + 日志需要比默认更大的栈）
 // 失败处理：httpd_start 或任一路由注册失败都会 httpd_stop 并原样返回错误码；
 //           mDNS 失败仅告警，仍可用 IP 直接访问。
@@ -434,11 +961,14 @@ AdminServer& AdminServer::GetInstance() {
 esp_err_t AdminServer::Start(uint16_t port) {
     if (running_) return ESP_OK;
 
+    // 初始化管理员口令 / 会话 / 只读与来源限制设置（NVS 持久化）
+    AdminAuth::GetInstance().Init();
+
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = port;
     config.uri_match_fn = httpd_uri_match_wildcard;
-    config.max_uri_handlers = 12;
-    config.stack_size = 6144;
+    config.max_uri_handlers = 24;
+    config.stack_size = 8192;
 
     httpd_handle_t server = nullptr;
     esp_err_t err = httpd_start(&server, &config);

@@ -59,6 +59,9 @@ public:
     // 推流时用较低质量换取帧率与带宽，识物/快照时恢复高质量。
     bool SetQuality(int quality);
 
+    // 切换分辨率档位：0=QVGA 1=VGA 2=SVGA 3=HD（见 camera_limits.h）
+    bool SetResolution(int resolution);
+
 private:
     i2c_master_bus_handle_t i2c_bus_;
     std::string explain_url_;

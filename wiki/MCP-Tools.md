@@ -193,3 +193,36 @@ Web 后台和 MCP 工具必须操作同一个模块状态：
 6. 更新本页工具清单；
 7. 如涉及 Web 控制，更新 REST API；
 8. 重新编译并验证工具是否出现在智能体列表。
+
+## 9. V3.0 补充工具与约定
+
+### 新增姿态预设与状态工具（`mcp_stepper.cc`）
+
+| 工具名 | 参数 | 说明 |
+|---|---|---|
+| `self.motion.get_status` | 无 | 双轴忙闲、当前角度、转速 |
+| `self.motion.save_preset` | `name`（1-15 字符） | 保存当前姿态为预设（最多 8 个，存 NVS `moss_motor/preset_*`） |
+| `self.motion.list_presets` | 无 | 列出全部预设（JSON） |
+| `self.motion.apply_preset` | `name` | 旋转到预设角度（按角度差直接换算步数，双轴可同时启动） |
+| `self.motion.delete_preset` | `name` | 删除预设 |
+
+### 新增 OTA 回滚工具（`mcp_local_ota.cc`）
+
+| 工具名 | 参数 | 说明 |
+|---|---|---|
+| `self.LocalOTA.rollback` | `confirm="确认"` | 仅当运行固件处于 `PENDING_VERIFY` 时可用，回滚并重启 |
+
+### 统一错误码
+
+所有失败返回以 `[E_XXX]` 开头（定义见 `mcp_tools/mcp_error.h`）：`[E_INVALID_PARAM]`、`[E_MOTOR_BUSY]`、
+`[E_BUSY]`、`[E_CONFLICT]`、`[E_AUTH_FAILED]`、`[E_NOT_RUNNING]`、`[E_NOT_FOUND]`、`[E_INTERNAL]`。
+
+### 动作互斥
+
+`ActionGuard` 单例（`action_guard.h/.cc`）用 `"skyeye"` / `"local_ota"` 两个 owner 串行化长时独占动作；
+状态可通过 `/api/status` 的 `action_owner` 字段查看。
+
+### 工具调用日志
+
+关键工具调用后记录到 `mcp_log.cc` 的 32 条环形缓冲（时间戳/工具名/摘要），通过 `GET /api/logs` 的
+`mcp` 字段查看。

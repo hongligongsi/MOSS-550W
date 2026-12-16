@@ -11,6 +11,8 @@
 // ============================================================================
 #include "camera_ov2640.h"
 #include "config.h"
+#include "camera_limits.h"
+#include "camera_config.h"
 #include <esp_log.h>
 #include <esp_http_client.h>
 #include <mbedtls/base64.h>
@@ -166,6 +168,21 @@ bool Ov2640Camera::SetQuality(int quality) {
     return sensor->set_quality(sensor, quality) == 0;
 }
 
+bool Ov2640Camera::SetResolution(int resolution) {
+    if (!initialized_) return false;
+    resolution = camera_limits::ClampInt(resolution, 0, 3);
+    sensor_t* sensor = esp_camera_sensor_get();
+    if (sensor == nullptr) return false;
+    framesize_t fs = FRAMESIZE_VGA;
+    switch (resolution) {
+        case 0: fs = FRAMESIZE_QVGA; break;
+        case 1: fs = FRAMESIZE_VGA;  break;
+        case 2: fs = FRAMESIZE_SVGA; break;
+        case 3: fs = FRAMESIZE_HD;   break;
+    }
+    return sensor->set_framesize(sensor, fs) == 0;
+}
+
 bool Ov2640Camera::SetHMirror(bool enabled) {
     if (!initialized_) return false;
     sensor_t* sensor = esp_camera_sensor_get();
@@ -239,8 +256,10 @@ Ov2640Camera::Explain(const std::string& question,
     cJSON_AddStringToObject(body, "image", b64.c_str());
     cJSON_AddStringToObject(body, "question", question.c_str());
     cJSON_AddStringToObject(body, "mime", "image/jpeg");
-    cJSON_AddNumberToObject(body, "width", 640);
-    cJSON_AddNumberToObject(body, "height", 480);
+    // 宽高随当前分辨率配置变化（默认 VGA 640x480）
+    const int res_idx = CameraConfig::GetInstance().Get().resolution;
+    cJSON_AddNumberToObject(body, "width", camera_limits::ResolutionWidth(res_idx));
+    cJSON_AddNumberToObject(body, "height", camera_limits::ResolutionHeight(res_idx));
     char* json_txt = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
     if (!json_txt) {
