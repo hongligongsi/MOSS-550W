@@ -4,9 +4,9 @@
 
 ## 1. 工具总数
 
-当前共 21 个工具：
+当前共 29 个工具：
 
-- 17 个 550W 专有工具；
+- 25 个 550W 专有工具；
 - 4 个小智框架内置工具。
 
 ## 2. 命名规范
@@ -27,7 +27,7 @@ self.<模块>.<功能>
 
 ## 3. 专有工具清单
 
-### 姿态控制：7 个
+### 姿态控制：12 个
 
 位于：
 
@@ -41,11 +41,12 @@ mcp_tools/mcp_stepper.cc
 - 垂直轴旋转；
 - 双轴旋转；
 - 停止；
-- 回零；
-- 查询角度；
-- 姿态预设。
+- 保存复位/唤醒基准；
+- 设置转速；
+- 查询角度与双轴占用状态；
+- 姿态预设（保存/列出/应用/删除，最多 8 个）。
 
-### 天眼：4 个
+### 天眼与视觉：5 个
 
 位于：
 
@@ -57,12 +58,13 @@ mcp_tools/mcp_skyeye.cc
 
 - 启动天眼；
 - 停止天眼；
-- 拍照；
-- 查询状态。
+- 查询状态；
+- 获取推流地址；
+- 开启/关闭人形追踪。
 
 天眼启动与停止会联动 WS2812 红灯。
 
-### 本地 OTA：2 个
+### 本地 OTA：3 个
 
 位于：
 
@@ -72,10 +74,11 @@ mcp_tools/mcp_local_ota.cc
 
 功能包括：
 
-- 确认升级；
-- 取消升级。
+- 开启本地 OTA 服务（网页托管）；
+- 关闭本地 OTA 服务；
+- 回滚待确认固件（`PENDING_VERIFY`）。
 
-当前主要提供状态和二次确认框架，完整网页托管与固件写入仍待补全。
+上传校验、进度展示与失败回滚见 [REST API 参考](REST-API)。
 
 ### 激活管理：2 个
 
@@ -92,7 +95,7 @@ mcp_tools/mcp_syskey.cc
 
 只实现客户端提交与服务端校验流程，不包含授权绕过。
 
-### 其他：2 个
+### 其他：3 个
 
 位于：
 
@@ -103,7 +106,8 @@ mcp_tools/mcp_motion.cc
 功能包括：
 
 - 播报时间；
-- 口令校验。
+- 口令校验；
+- 修改唤醒词。
 
 ## 4. 框架内置工具
 
@@ -125,9 +129,9 @@ McpServer::GetInstance().AddTool(
     "self.module.action",
     "面向模型的自然语言描述",
     PropertyList{
-        Property("param", kPropertyTypeInteger, min, max)
+        Property("param", kPropertyTypeInteger, default, min, max)
     },
-    [](const PropertyList& properties) -> ReturnValue {
+    [](const PropertyList& properties) -> ToolResult {
         // 参数校验
         // 调用驱动
         // 返回结果

@@ -108,7 +108,7 @@ StepperMotor
 - 提供视觉解释入口；
 - 将拍照能力暴露给框架内置 MCP 工具。
 
-当前 `Explain()` 仍为占位，需要接入实际视觉服务。
+`Explain()` 已补全：抓取一帧 JPEG → Base64 → POST 到视觉理解服务（`SetExplainUrl` 配置，支持可选 Bearer token）→ 兼容常见响应格式并返回文本答案；分辨率/帧率/画质由 `CameraConfig` 持久化并可经 `/api/camera` 调整。
 
 ## 7. 电源管理模块
 

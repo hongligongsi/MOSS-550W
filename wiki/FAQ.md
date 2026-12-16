@@ -30,15 +30,20 @@ MOSS 人格配置在小智云端智能体中，不在 ESP32 固件里。本地�
 
 上游小智框架已升级到 ESP-IDF v6.0.1+，请使用兼容版本。
 
-### 为什么 17 个 MCP 工具没有注册？
+### 为什么 25 个专有 MCP 工具没有注册？
 
-检查 `main/CMakeLists.txt` 是否显式加入：
+检查 `main/CMakeLists.txt` 是否对板型目录和工具子目录都做了源文件收集：
 
 ```cmake
-file(GLOB MCP_TOOL_SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/boards/esp-550w/mcp_tools/*.cc)
-list(APPEND SOURCES ${MCP_TOOL_SOURCES})
+if(CONFIG_BOARD_TYPE_ESP_550W)
+    file(GLOB BOARD_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/boards/esp-550w/*.cc)
+    file(GLOB MCP_TOOL_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/boards/esp-550w/mcp_tools/*.cc)
+    list(APPEND SOURCES ${BOARD_SOURCES} ${MCP_TOOL_SOURCES})
+endif()
 ```
+
+上游对板型目录的单层 `file(GLOB)` 不会递归 `mcp_tools/`，必须显式追加。
 
 ### 为什么找不到 `led_strip.h`？
 
@@ -162,9 +167,9 @@ list(APPEND SOURCES ${MCP_TOOL_SOURCES})
 http://<设备IP>:8080
 ```
 
-### 后台没有鉴权安全吗？
+### 后台默认口令是什么？
 
-仅建议在可信局域网调试。公网或不可信网络部署前必须增加鉴权和访问控制。
+默认口令为 `moss-550w`（`ADMIN_DEFAULT_PASSWORD`），首次启动写入 NVS 并打印告警日志。登录后请立即通过 `POST /api/password` 或后台修改。后台已内置会话 token、CSRF 校验、`lan_only` 来源 IP 限制与只读模式，但仍建议仅用于可信局域网。
 
 ## 激活
 

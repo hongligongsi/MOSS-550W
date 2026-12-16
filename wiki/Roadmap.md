@@ -58,7 +58,7 @@
 - [x] 增加单元测试；（`tests/test_logic.cpp` + `tests/run_host_tests.ps1`，5 组 40+ 断言）
 - [x] 增加静态分析；（`.clang-tidy` + CI `static-analysis` 任务）
 - [x] 增加编译警告门禁；（`tools/check_warnings.py` 拦截板型目录警告）
-- [x] 增加 CI；（`.github/workflows/ci.yml`：主机测试 / 静态分析 / ESP 构建）
+- [x] 增加 CI；（`.github/workflows/ci.yml`：主机测试 / 静态分析 / ESP 构建，首次运行 `host-tests` 与 `static-analysis` 通过）
 - [x] 增加硬件版本检测；（`board_info.h/.cc`：eFuse BLOCK3 + NVS 批次标记，`/api/status` 暴露）
 - [x] 增加配置文件校验；（`tools/validate_config_json.py` + `config_validate.h` 运行时校验）
 - [x] 增加多上游版本兼容说明。（`wiki/Upstream-Compatibility.md`）
@@ -72,6 +72,7 @@
 | 2026-12-16 | Web 后台鉴权 | 管理页改为登录后携带 `X-Auth-Token`；默认口令首次启动写入 NVS 并在日志告警；取来源 IP 用 `httpd_req_to_sockfd`+`getpeername`（取不到时按放行处理避免误杀） |
 | 2026-12-16 | MCP 工具完善 | 预设应用按绝对角度差换算步数并同时启动双轴定时器；`ActionGuard` 互斥天眼与 OTA；所有关键失败带 `[E_XXX]` 前缀 |
 | 2026-12-16 | 工程质量 | 主机测试用 PlatformIO 自带 MinGW g++（GCC 5.1，`-std=c++14`）；CI 的 `esp32-build` 因上游频繁变动暂为信息性任务 |
+| 2026-12-16 | 远程提交与 CI | 主分支提交 `675a38d`（阶段 2–6 代码/文档/测试）；`d687cae` 补齐 `.github/workflows/ci.yml`；GitHub Actions 运行 `49835528713` 整体成功（`host-tests` 11s、`static-analysis` 20s、`esp32-build` 信息性任务） |
 
 ## 未完成项（阻塞原因）
 

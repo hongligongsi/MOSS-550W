@@ -93,7 +93,7 @@ elseif(CONFIG_BOARD_TYPE_ESP_550W)
 > 字体名必须是 `font_noto_sans_basic_<号>_<bpp>` 格式——上游 CMakeLists 有正则硬校验，
 > 旧名 `font_puhui_basic_*` 会在 configure 阶段报 `Unsupported built-in text font name`。
 
-**⚠️ 必须再补一段（否则 17 个 MCP 工具不会参与编译）：**
+**⚠️ 必须再补一段（否则 25 个专有 MCP 工具不会参与编译）：**
 
 上游对板型目录用的是**单层** `file(GLOB boards/${BOARD_DIR}/*.cc)`，不递归子目录。
 本骨架的 `mcp_tools/*.cc` 在子目录里，需在上段之后显式追加：
@@ -106,7 +106,7 @@ if(CONFIG_BOARD_TYPE_ESP_550W)
 endif()
 ```
 
-`ws2812_led.cc`、`skyeye_stream.cc`、`admin_server.cc`、`admin_page.cc` 都在板型根目录，会被单层 GLOB 自动收集，无需额外配置。
+`ws2812_led.cc`、`skyeye_stream.cc`、`admin_server.cc`、`admin_page.cc`、`admin_auth.cc`、`camera_config.cc`、`action_guard.cc`、`board_info.cc`、`mcp_log.cc` 等都在板型根目录，会被单层 GLOB 自动收集，无需额外配置。
 天眼推流默认使用 80 端口；若小智配网 portal 已占用该端口，天眼启动会返回错误，Web 与 MCP 均不会上报为运行中。
 （`admin_page.cc` 由 `python tools/gen_admin_page.py` 从 `admin_page.html` 生成，改界面后记得重跑。）
 
@@ -179,14 +179,17 @@ idf.py build flash monitor
 
 ## 7. 骨架边界（再次明确）
 
-| 已实现 | 未实现（占位/依赖云端） |
+| 已实现 | 未实现 / 依赖云端 |
 |--------|------------------------|
 | Board 基类全部纯虚接口 | MOSS 人设提示词（云端下发） |
-| I2C/OLED/摄像头/音频/电量初始化 | 激活 HMAC 服务端校验（不提供绕过） |
-| 74HC595 步进电机驱动（可运行） | 视觉解释云端 POST |
-| **双灯链 WS2812 灯效状态机（可运行）** | 本地 OTA 网页托管（状态占位） |
-| **天眼 MJPEG 推流、快照、状态接口（可运行）** | — |
-| 21 个 MCP 工具注册框架 | MOSS 人设相关云端交互 |
-| NVS 角度记忆 | — |
+| I2C/OLED/摄像头/音频/电量初始化 | 激活 HMAC 服务端校验（仅客户端提交，不提供绕过） |
+| 74HC595 步进电机驱动（异步 + 预设，可运行） | MOSS 人设相关云端交互 |
+| 双灯链 WS2812 灯效状态机（可运行） | — |
+| 天眼 MJPEG 推流、快照、状态接口（可运行） | — |
+| 视觉解释云端 POST（`Explain()` 已实现） | — |
+| 本地 OTA 网页托管、校验、进度、回滚 | — |
+| 带鉴权的 Web 后台（口令/会话/CSRF/局域网限制/日志/配置导入导出） | — |
+| 29 个 MCP 工具（25 专有 + 4 框架内置） | — |
+| NVS 角度记忆、姿态预设、摄像头参数持久化 | — |
 
-占位函数都标注了 `骨架占位`，可直接在此基础上补全。
+工具回调均已补全，不再有「骨架占位」；ESP-IDF 完整构建与真机外设验证仍需在实际硬件上完成。
