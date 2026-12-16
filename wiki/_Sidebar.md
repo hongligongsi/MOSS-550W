@@ -11,6 +11,7 @@
 ## 硬件与固件
 
 - [硬件与 GPIO](Hardware-and-GPIO)
+- [硬件颜色标注说明](Hardware-Color-Guide)
 - [固件架构](Firmware-Architecture)
 - [WS2812 灯效状态机](WS2812-Lighting)
 - [MCP 工具](MCP-Tools)
@@ -22,6 +23,7 @@
 - [自定义唤醒词](Wake-Word)
 - [人形追踪](Person-Tracking)
 - [REST API 参考](REST-API)
+- [多端联动与服务生态](Ecosystem)
 
 ## 项目维护
 

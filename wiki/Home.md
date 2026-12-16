@@ -29,11 +29,12 @@
 
 1. [快速上手](Quick-Start)
 2. [构建与烧录](Build-and-Flash)
-3. [硬件与 GPIO](Hardware-and-GPIO)
+3. [硬件与 GPIO](Hardware-and-GPIO) / [硬件颜色标注说明](Hardware-Color-Guide)
 4. [固件架构](Firmware-Architecture)
 5. [Web 管理后台](Web-Admin)
 6. [天眼 MJPEG 推流](SkyEye-Streaming)
 7. [MCP 工具](MCP-Tools)
+8. [多端联动与服务生态](Ecosystem)
 
 ## 系统分层
 

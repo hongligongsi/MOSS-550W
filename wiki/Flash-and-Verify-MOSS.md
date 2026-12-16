@@ -11,17 +11,37 @@
 | `bootloader/bootloader.bin` | 16,544 B | `0x0` |
 | `partition_table/partition-table.bin` | 3,072 B | `0x8000` |
 | `ota_data_initial.bin` | 8,192 B | `0xd000` |
-| `xiaozhi.bin` | 2,677,392 B | `0x20000` |
-| `generated_assets.bin` | 2,951,602 B | `0x800000` |
+| `xiaozhi.bin` | 4,794,320 B | `0x20000` |
+| `generated_assets.bin` | 2,951,602 B | `0xc00000` |
+
+> 上表为 V3.0 当前构建（含 esp-dl 人形追踪、使用 `partitions/v2/16m_550w.csv`）。若只手工烧 `xiaozhi.bin` 到旧地址或沿用旧分区表，会启动失败；以 `build/flash_args` 或 `idf.py flash` 打印的命令为准。
 
 `generated_assets.bin` 内含 `srmodels.bin`（mn7_cn 语音模型，约 2.6MB）和 `index.json`（唤醒词配置：`mo si` → MOSS）。**这个文件必须一起烧录**，否则 MultiNet 引擎找不到模型，MOSS 唤醒词不会生效。
 
 > 本项目用 assets 分区放模型，不用 esp-sr 的 model 分区，所以没有独立的 `srmodels.bin` 文件——它被打进了 `generated_assets.bin`。
 
-## 1. 连接板子
+## 1. 上电与烧录说明（新手必读）
 
-1. 用 USB 线连接 550W 板子的 Type-C 口到电脑；
-2. 装驱动（如未识别）：ESP32-S3 的 USB-Serial-JTAG VID/PID 是 `303A:1001`，Windows 装 ESP-IDF 时通常已装好；
+按下面顺序操作，可避免 90% 的"烧不进去 / 烧完没反应"：
+
+1. **供电**：使用 **5V Type-C** 线连接板子与电脑。V3.0 板载充电与升压电路，但烧录时请保证 USB 能提供稳定 5V。
+2. **打开电源开关**：接通后拨到 ON 档；若板子有电源指示/灯组微亮，说明已上电。
+3. **USB 插入提醒**：上电前先确认 Type-C 已插到底、线材支持数据传输（部分仅充电线无法识别串口）；若电脑没有出现新 COM 口，先换线/换 USB 口，并检查是否插在了仅充电口。
+4. **选择烧录串口**：在烧录工具（或 `idf.py -p COMx`）里选择**芯片对应的串口**（设备管理器 → 端口，ESP32-S3 的 USB-Serial-JTAG 一般显示为 `USB 串行设备 (COMx)`，VID:PID `303A:1001`）；不要选错成蓝牙/其他串口。
+5. **进入下载模式**：正常情况下工具会自动复位进下载模式。若烧录失败或一直停在 `Connecting...`，需要**手动下载模式**：按住板子上的 **BOOT** 键不放 → 按一下 **RST** 键 → 松开 BOOT，再点烧录（或重新执行 `idf.py -p COMx flash`）。
+6. **烧录完成确认**：烧录完成后，打开 **ATCOM 串口工具**（或 `idf.py -p COMx monitor`），串口参数设为 **115200 8N1**，编码选 **UTF-8**，按 RST 复位后观察启动日志。看到 `ESP-ROM:esp32s3-...`、`xiaozhi` 启动日志以及 `Command: mo si, Text: MOSS, Action: wake` 等关键字，即说明固件启动正常、MOSS 唤醒词已加载。
+7. **最后焊排针座子**：确认烧录与串口日志都正常后，再焊排针/座子；避免先焊排针导致插线遮挡、短路或烫伤附近贴片元件。焊完后重新上电复查一次日志。
+
+> 首次烧录或分区表变更（旧版 16MB 通用表 → `16m_550w.csv`）时，建议先整片擦除再烧：
+> ```powershell
+> idf.py -p COMx erase_flash
+> idf.py -p COMx flash monitor
+> ```
+
+## 2. 连接板子
+
+1. 用 USB 线连接 550W 板子的 Type-C 口到电脑（5V）；
+2. 打开电源开关；装驱动（如未识别）：ESP32-S3 的 USB-Serial-JTAG VID/PID 是 `303A:1001`，Windows 装 ESP-IDF 时通常已装好；
 3. 确认串口号：设备管理器 → 端口（COM 和 LPT），或在 ESP-IDF 终端执行：
    ```powershell
    idf.py -p COM3 monitor    # 换成实际 COM 号，能打开说明识别成功
@@ -29,7 +49,7 @@
 
 > 当前这台电脑检测不到 ESP32（只看到小米 USB 设备和摄像头），说明板子还没插上。
 
-## 2. 烧录
+## 2.1 烧录
 
 打开桌面 `ESP-IDF v6.1.1.lnk` 快捷方式（已自动 cd 到工程目录），执行：
 
@@ -39,7 +59,9 @@ idf.py -p COM3 flash monitor
 
 把 `COM3` 换成你的实际串口号。烧录过程会依次写入上表 5 个文件，出现 `Hard resetting via RTS pin` 即完成，随后进入串口监视器。
 
-如果自动下载模式没触发，烧录时按住板子 BOOT 键，看到进度开始后松开。
+- 若自动下载模式没触发：按「上电与烧录说明」第 5 步进入手动下载模式（BOOT + RST）；
+- 若用图形烧录工具：芯片选 ESP32-S3，模式 DIO / 80MHz / 16MB，按上表地址分别填入 5 个 bin；
+- 烧录完成后用 ATCOM（UTF-8）看启动日志确认，再焊排针座子。
 
 ## 3. 验证 MOSS 唤醒词
 
