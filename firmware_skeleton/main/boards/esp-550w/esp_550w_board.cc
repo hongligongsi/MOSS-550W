@@ -12,6 +12,7 @@
 #include "system_reset.h"
 #include "camera_ov2640.h"
 #include "stepper_motor.h"
+#include "moss_oled_display.h"
 #include "camera_config.h"
 #include "person_track.h"
 #include "board_info.h"
@@ -26,6 +27,7 @@
 
 #include <esp_log.h>
 #include <esp_adc/adc_oneshot.h>
+#include <driver/temperature_sensor.h>
 #include <esp_lcd_panel_vendor.h>
 #include <driver/gpio.h>
 
@@ -89,9 +91,10 @@ void Esp550wBoard::InitializeSsd1306Display() {
     }
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel_, false));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_, true));
-    display_ = new OledDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT,
-                               DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
-    ESP_LOGI(TAG, "SSD1306 128x64 display ready");
+    // 自研 MOSS 界面：MOSS 眼睛动画 + 时间/温度/电量/IP + 状态表情 + 30s 熄屏
+    display_ = new MossOledDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT,
+                                   DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
+    ESP_LOGI(TAG, "SSD1306 128x64 MOSS display ready");
 }
 
 // ============================================================================
@@ -262,6 +265,25 @@ Led* Esp550wBoard::GetLed() {
 // ============================================================================
 bool Esp550wBoard::GetBatteryLevel(int& level, bool& charging, bool& discharging) {
     return PowerManager::GetInstance().ReadBatteryLevel(level, charging, discharging);
+}
+
+// ============================================================================
+// 芯片温度：ESP32-S3 内置温度传感器（OLED 顶部信息栏显示）
+// ----------------------------------------------------------------------------
+// 首次调用时安装并使能传感器；范围 -10~80℃ 覆盖机内工作温度。
+// 读取失败返回 false，界面显示 "--C"，不影响其它功能。
+// ============================================================================
+bool Esp550wBoard::GetTemperature(float& esp32temp) {
+    static temperature_sensor_handle_t tsens = nullptr;
+    if (tsens == nullptr) {
+        temperature_sensor_config_t cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
+        if (temperature_sensor_install(&cfg, &tsens) != ESP_OK) {
+            ESP_LOGW(TAG, "Temperature sensor install failed");
+            return false;
+        }
+        temperature_sensor_enable(tsens);
+    }
+    return temperature_sensor_get_celsius(tsens, &esp32temp) == ESP_OK;
 }
 
 // ============================================================================

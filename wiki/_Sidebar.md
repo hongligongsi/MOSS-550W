@@ -12,6 +12,7 @@
 
 - [硬件与 GPIO](Hardware-and-GPIO)
 - [硬件颜色标注说明](Hardware-Color-Guide)
+- [OLED MOSS 表情与信息界面](OLED-UI)
 - [固件架构](Firmware-Architecture)
 - [WS2812 灯效状态机](WS2812-Lighting)
 - [MCP 工具](MCP-Tools)

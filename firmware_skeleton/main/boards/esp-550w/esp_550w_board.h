@@ -71,6 +71,9 @@ public:
     // 电量检测：ADC1-CH7 分压采样（对应反编译的电源管理逻辑）
     virtual bool GetBatteryLevel(int& level, bool& charging, bool& discharging) override;
 
+    // 芯片内部温度传感器（供 OLED 信息栏显示，如 "36C"）
+    virtual bool GetTemperature(float& esp32temp) override;
+
     // 设备状态 JSON（电量 + 板型信息，供 self.get_device_status 工具用）
     virtual std::string GetDeviceStatusJson() override;
 

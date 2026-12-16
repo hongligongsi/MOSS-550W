@@ -1,0 +1,122 @@
+// ============================================================================
+// 文件：moss_oled_display.h
+// 模块：MOSS 550W 专属 SSD1306 128x64 OLED 界面
+// 职责：不依赖 LVGL，直接操作 SSD1306 显存（1024 字节页格式）实现：
+//       1) 待机 MOSS 眼睛动画（眨眼/扫视）+ 时间/温度/电量/IP 信息栏；
+//       2) 监听 / 思考 / 说话 / 追踪 / 锁定 / 告警 状态切换不同表情；
+//       3) 无操作 30 秒自动熄屏，任何状态变化/通知/按键事件自动点亮。
+// 依据：esp_lcd_panel_ssd1306（draw_bitmap 整屏 0,0,128,64 发送 1024 字节页显存）。
+// 依赖：display/display.h、application.h、board.h、person_track.h、esp_netif.h。
+// 注意：所有公开虚函数与 100ms 渲染定时器都在 mutex_ 保护下访问状态；
+//       只有像素变化时才通过 I2C 刷新，静止画面（如常亮信息栏）不占用总线。
+// ============================================================================
+#ifndef MOSS_OLED_DISPLAY_H
+#define MOSS_OLED_DISPLAY_H
+
+#include "display/display.h"
+
+#include <esp_lcd_panel_io.h>
+#include <esp_lcd_panel_ops.h>
+#include <esp_timer.h>
+
+#include <mutex>
+#include <string>
+
+class MossOledDisplay : public Display {
+public:
+    MossOledDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel,
+                    int width, int height, bool mirror_x, bool mirror_y);
+    ~MossOledDisplay() override;
+
+    // ---- Display 虚接口 ----
+    void SetupUI() override;
+    void SetStatus(const char* status) override;
+    void ShowNotification(const char* notification, int duration_ms = 3000) override;
+    void ShowNotification(const std::string& notification, int duration_ms = 3000) override;
+    bool SetEmotion(const char* emotion) override;
+    void SetChatMessage(const char* role, const char* content) override;
+    void ClearChatMessages() override;
+    void SetTheme(Theme* theme) override;
+    void UpdateStatusBar(bool update_all = false) override;
+    void SetPowerSaveMode(bool on) override;
+    bool IsMonochrome() const override { return true; }
+
+private:
+    // Display 基类要求：外部若用 DisplayLockGuard 也会走这里
+    bool Lock(int timeout_ms = 0) override;
+    void Unlock() override;
+
+    // ---- 渲染状态 ----
+    enum class Mood : uint8_t {
+        Idle = 0,      // 待机：MOSS 眼睛动画
+        Listening,     // 监听：睁大眼、瞳孔居中
+        Thinking,      // 思考/联网/启动：眼睛向上看 + 转圈点
+        Speaking,      // 说话：眼睛 + 声波口型
+        Tracking,      // 追踪搜索中：眼睛左右扫视
+        Locked,        // 锁定目标：瞳孔跟随目标位置 + 取景框
+        Alert,         // 告警：宽眼 + 闪烁 !
+    };
+
+    static void TimerCallback(void* arg);
+    void OnTimer();
+    void TouchLocked(const char* reason);   // 记录活动、请求点亮（调用前须持 mutex_）
+    int last_mood_ = -1;
+    void UpdateInfoLocked(bool force);      // 刷新时间/温度/电量/IP 缓存
+    Mood ComputeMoodLocked(bool& state_changed);
+    void RenderLocked();
+    void RenderInfoLocked(int64_t now_ms);
+    void RenderEyesLocked(Mood mood, int64_t now_ms);
+    void RenderIconBatteryLocked(int x, int y, int percent);
+    void FlushLocked();
+
+    // ---- 帧缓冲与绘图原语（1bpp，SSD1306 页格式：fb[page][x]，bit0=顶部行）----
+    void Clear();
+    void SetPixel(int x, int y, bool on = true);
+    void FillRect(int x, int y, int w, int h, bool on = true);
+    void DrawRect(int x, int y, int w, int h, bool on = true);
+    void DrawCircle(int cx, int cy, int r, bool on = true);
+    void FillCircle(int cx, int cy, int r, bool on = true);
+    void DrawLine(int x0, int y0, int x1, int y1, bool on = true);
+    // 5x7 ASCII 字体（支持 0-9 A-Z : . - % ! / 空格；小写自动转大写）
+    void DrawChar(int x, int y, char c, bool on = true, int scale = 1);
+    int  DrawText(int x, int y, const char* text, bool on = true, int scale = 1);
+    static int TextWidth(const char* text, int scale = 1);
+
+    // ---- 硬件 ----
+    esp_lcd_panel_io_handle_t panel_io_ = nullptr;
+    esp_lcd_panel_handle_t panel_ = nullptr;
+    esp_timer_handle_t timer_ = nullptr;
+
+    // ---- 并发 ----
+    mutable std::mutex mutex_;
+
+    // ---- 状态 ----
+    bool initialized_ = false;
+    bool screen_on_ = true;
+    bool wake_requested_ = true;
+    bool power_save_ = false;
+    bool dirty_ = true;
+    int64_t last_activity_ms_ = 0;
+    int last_state_ = -1;
+    bool last_tracking_ = false;
+    bool last_has_target_ = false;
+    bool last_alert_ = false;
+    std::string emotion_;
+
+    // ---- 信息缓存 ----
+    int64_t next_info_ms_ = 0;
+    int64_t next_time_ms_ = 0;
+    int battery_percent_ = -1;
+    bool battery_charging_ = false;
+    float temperature_c_ = 0.0f;
+    bool temperature_valid_ = false;
+    char time_buf_[8] = "--:--";
+    char ip_buf_[20] = "NO IP";
+
+    // ---- 帧缓冲 ----
+    uint8_t fb_[8][128] = {};
+    uint8_t last_fb_[8][128] = {};
+    bool has_last_fb_ = false;
+};
+
+#endif  // MOSS_OLED_DISPLAY_H
