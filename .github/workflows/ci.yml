@@ -101,7 +101,9 @@ jobs:
           print('integration patch applied')
           PY
       - name: Set target esp32s3 and build
+        shell: bash
         run: |
+          . /opt/esp/idf/export.sh
           cd /tmp/xiaozhi
           idf.py set-target esp32s3
           idf.py build 2>&1 | tee /tmp/build.log
