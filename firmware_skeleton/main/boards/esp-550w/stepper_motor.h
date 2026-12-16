@@ -81,7 +81,11 @@ public:
     static StepperMotor& GetInstance();
 
     // 旋转指定角度，对应 FUN_4201b2e9 rotateAngle
+    // 并发策略：水平/垂直轴可独立并发，仅在目标轴忙时拒绝；Both 要求两轴都空闲。
     bool RotateAxis(Axis axis, int angle, int direction);
+
+    // 双轴按各自角度与方向同时启动（用于 rotate_both，避免半启动状态）
+    bool RotateDual(int h_angle, int h_dir, int v_angle, int v_dir);
 
     // 停止电机，对应 FUN_4201dbe8 stopMotor
     void StopMotor(Axis axis);
@@ -90,7 +94,11 @@ public:
     bool SetSpeed(uint8_t rpm);
 
     // 读取当前角度，对应 get_both_angles
-    void GetAngles(float& horizontal, float& vertical);
+    void GetAngles(float& horizontal, float& vertical) const;
+
+    // 读取复位基准/唤醒姿态（供状态查询与回零提示）
+    void GetResetAngles(float& horizontal, float& vertical) const;
+    void GetWakeAngles(float& horizontal, float& vertical) const;
 
     // 当前转速（RPM），供配置导出与状态展示
     uint8_t GetSpeed() const { return rpm_; }
@@ -111,12 +119,29 @@ public:
     // 旋转到指定绝对姿态（两轴可同时、不同步数）
     bool RotateToAngles(float target_h, float target_v);
 
+    // 姿态预设应用结果（区分未找到/忙/已在目标附近/启动失败，便于 MCP 映射正确错误码）
+    enum class PresetResult : uint8_t {
+        kOk = 0,
+        kInvalidName,
+        kNotFound,
+        kBusy,
+        kAtTarget,
+        kFailed,
+    };
+
+    // 旋转到已保存的复位基准点
+    PresetResult GoToReset(std::string& error);
+
     // ---- 姿态预设管理（NVS 持久化，最多 8 个）----
     static constexpr int kMaxPresets = 8;
     bool SavePreset(const std::string& name);
     bool DeletePreset(const std::string& name);
-    bool ApplyPreset(const std::string& name, std::string& error);
+    PresetResult ApplyPreset(const std::string& name, std::string& error);
     std::string ListPresetsJson() const;
+
+private:
+    // 启动单轴定时器（调用方负责校验空闲与步数）
+    bool StartAxisSteps(int axis_idx, int steps, int direction, uint32_t interval_us);
 };
 
 #endif // STEPPER_MOTOR_H

@@ -93,7 +93,7 @@ elseif(CONFIG_BOARD_TYPE_ESP_550W)
 > 字体名必须是 `font_noto_sans_basic_<号>_<bpp>` 格式——上游 CMakeLists 有正则硬校验，
 > 旧名 `font_puhui_basic_*` 会在 configure 阶段报 `Unsupported built-in text font name`。
 
-**⚠️ 必须再补一段（否则 25 个专有 MCP 工具不会参与编译）：**
+**⚠️ 必须再补一段（否则 27 个专有 MCP 工具不会参与编译）：**
 
 上游对板型目录用的是**单层** `file(GLOB boards/${BOARD_DIR}/*.cc)`，不递归子目录。
 本骨架的 `mcp_tools/*.cc` 在子目录里，需在上段之后显式追加：
@@ -189,7 +189,7 @@ idf.py build flash monitor
 | 视觉解释云端 POST（`Explain()` 已实现） | — |
 | 本地 OTA 网页托管、校验、进度、回滚 | — |
 | 带鉴权的 Web 后台（口令/会话/CSRF/局域网限制/日志/配置导入导出） | — |
-| 29 个 MCP 工具（25 专有 + 4 框架内置） | — |
+| 31 个 MCP 工具（27 专有 + 4 框架内置） | — |
 | NVS 角度记忆、姿态预设、摄像头参数持久化 | — |
 
 工具回调均已补全，不再有「骨架占位」；ESP-IDF 完整构建与真机外设验证仍需在实际硬件上完成。

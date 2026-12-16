@@ -21,6 +21,11 @@ static const char* TAG = "PersonDetector";
 // 全局互斥：守护懒加载与检测器复用（检测器对象非线程安全）
 static std::mutex g_detect_mtx;
 
+PersonDetector& PersonDetector::GetInstance() {
+    static PersonDetector instance;
+    return instance;
+}
+
 bool PersonDetector::Initialize() {
     std::lock_guard<std::mutex> lk(g_detect_mtx);
     if (detector_ != nullptr) return true;

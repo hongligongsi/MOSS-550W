@@ -10,8 +10,9 @@
 #define MCP_SKYEYE_H
 
 #include "../camera_ov2640.h"
+#include <string>
 
-// 天眼视频 4 个工具注册。
+// 天眼视频 4 个工具 + 人形追踪 1 个工具注册。
 void RegisterSkyEyeTools();
 
 // 板级摄像头初始化完成后注入；未注入时启动天眼会失败。
@@ -21,5 +22,8 @@ void SetSkyEyeCamera(Ov2640Camera* camera);
 // 启动成功后天眼红灯=2，停止后天眼红灯=0。
 bool IsSkyEyeRunning();
 bool SetSkyEyeRunning(bool running);
+
+// 最近一次启动/停止失败的具体原因（供 MCP 错误提示与 Web 后台使用）
+const std::string& GetSkyEyeLastError();
 
 #endif // MCP_SKYEYE_H

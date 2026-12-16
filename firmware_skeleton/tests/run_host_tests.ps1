@@ -42,6 +42,8 @@ python "$root\tools\validate_config_json.py"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 python "$root\tests\test_mcp_bounds.py"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+python "$root\tests\test_mcp_integration.py"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 python -m py_compile "$root\..\ota_helper.py" "$root\..\board_verify.py"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

@@ -14,6 +14,7 @@
 // ============================================================================
 #include "stepper_motor.h"
 #include "motor_logic.h"
+#include "mcp_logic.h"
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <nvs_flash.h>
@@ -192,21 +193,56 @@ void StepperMotor::StopMotor(Axis axis) {
 }
 
 // ============================================================================
+// 启动单轴步进定时器（内部辅助）
+// ---------------------------------------------------------------------------
+// 返回 true 表示成功启动；失败时回滚本轴状态，避免 running_ 残留。
+// ============================================================================
+bool StepperMotor::StartAxisSteps(int axis_idx, int steps, int direction, uint32_t interval_us) {
+    if (steps <= 0) return true;
+    if (axis_idx < 0 || axis_idx > 1) return false;
+
+    auto& ctx = g_step_ctx[axis_idx];
+    ctx.remaining_steps = steps;
+    ctx.total_steps = steps;
+    ctx.direction = direction < 0 ? -1 : 1;
+    ctx.phase_idx = 0;
+    ctx.save_on_done = true;
+
+    running_[axis_idx] = true;
+    ESP_LOGI(TAG, "Start step motor: axis=%d steps=%d dir=%d interval=%uus rpm=%u",
+             axis_idx, steps, ctx.direction, interval_us, rpm_);
+
+    if (step_timer_[axis_idx] == nullptr) {
+        running_[axis_idx] = false;
+        ctx.remaining_steps = 0;
+        return false;
+    }
+    esp_err_t rc = esp_timer_start_periodic(step_timer_[axis_idx], interval_us);
+    if (rc != ESP_OK) {
+        ESP_LOGE(TAG, "esp_timer_start_periodic failed: 0x%x, axis=%d", rc, axis_idx);
+        running_[axis_idx] = false;
+        ctx.remaining_steps = 0;
+        return false;
+    }
+    return true;
+}
+
+// ============================================================================
 // 旋转指定角度 —— 对应反编译 FUN_4201b2e9 rotateAngle
 // ---------------------------------------------------------------------------
 // 异步版本：启动 esp_timer，立即返回 true；实际旋转在后台执行。
-// 调用方检查 IsBusy() 判断是否还在转。
-// 步数换算：24BYJ48 每圈 4096 拍，故 steps = angle * 4096 / 360
-// 拍间隔：interval_us = 60s / (rpm * 4096) = 14642 / rpm 微秒（近似）
-//   例：rpm=5 → ≈2928us/拍 ≈ 341 拍/秒 ≈ 41 度/秒 输出轴速度 ✓
+// 并发策略：水平与垂直轴各自有独立定时器，互斥粒度从"全局"细化到"轴"：
+//   只旋转水平轴时，垂直轴仍可独立执行；Both 要求两轴都空闲。
+//   这样 Web 与 MCP 可以同时控制不同轴，也修复了原 rotate_both 先起水平轴
+//   又被全局 IsBusy 拒绝垂直轴的缺陷。
 // ============================================================================
 bool StepperMotor::RotateAxis(Axis axis, int angle, int direction) {
-    if (angle < 1 || angle > 360) {
+    if (!mcp_logic::IsValidAngle(angle)) {
         ESP_LOGE(TAG, "角度无效：必须为 1-360");
         return false;
     }
-    if (IsBusy()) {
-        ESP_LOGE(TAG, "有电机正忙，请稍后再试");
+    if (IsAxisBusy(axis)) {
+        ESP_LOGW(TAG, "目标轴正忙，请稍后再试");
         return false;
     }
     if (rpm_ < 1 || rpm_ > 15) {
@@ -214,52 +250,61 @@ bool StepperMotor::RotateAxis(Axis axis, int angle, int direction) {
         return false;
     }
 
-    // 拍间隔（esp_timer periodic，单位 us）
-    // rpm_ 已经由 SetSpeed 钳位过（0→1），这里直接用
-    uint32_t interval_us = 60000000UL / (static_cast<uint32_t>(rpm_) * 4096UL);
-    if (interval_us < 100) interval_us = 100;  // 下限保护：间隔过小 timer 负载过高
-    if (interval_us > 100000) interval_us = 100000;  // 上限保护
+    const uint32_t interval_us = motor_logic::StepIntervalUs(rpm_);
+    const int steps = motor_logic::AngleToSteps(angle);
+    const int dir = mcp_logic::NormalizeDirection(direction);
 
-    int count = (axis == Axis::Both) ? 2 : 1;
-    bool all_started = true;
-    for (int i = 0; i < count; ++i) {
-        int a = (axis == Axis::Both) ? i : ((axis == Axis::Vertical) ? 1 : 0);
-
-        // 24BYJ48 减速比 1:64，每圈 4096 拍
-        int steps = static_cast<int>(angle * 4096.0f / 360.0f);
-        if (steps <= 0) continue;
-
-        // 填 per-axis 上下文
-        auto& ctx = g_step_ctx[a];
-        ctx.remaining_steps = steps;
-        ctx.total_steps = steps;
-        ctx.direction = direction;
-        ctx.phase_idx = 0;
-        ctx.save_on_done = true;
-
-        running_[a] = true;
-        ESP_LOGI(TAG, "Start step motor: axis=%d angle=%d dir=%d steps=%d interval=%uus rpm=%u",
-                 a, angle, direction, steps, interval_us, rpm_);
-
-        // 启动 periodic timer（立即触发第一拍）
-        if (step_timer_[a] != nullptr) {
-            esp_err_t rc = esp_timer_start_periodic(step_timer_[a], interval_us);
-            if (rc != ESP_OK) {
-                ESP_LOGE(TAG, "esp_timer_start_periodic failed: 0x%x, axis=%d", rc, a);
-                running_[a] = false;
-                ctx.remaining_steps = 0;
-                all_started = false;
-                break;
-            }
+    int started_axes = 0;
+    if (axis == Axis::Both) {
+        if (!StartAxisSteps(0, steps, dir, interval_us) ||
+            !StartAxisSteps(1, steps, dir, interval_us)) {
+            StopMotor(Axis::Both);
+            return false;
         }
+        started_axes = 2;
+    } else {
+        const int idx = (axis == Axis::Vertical) ? 1 : 0;
+        if (!StartAxisSteps(idx, steps, dir, interval_us)) {
+            StopMotor(axis);
+            return false;
+        }
+        started_axes = 1;
     }
+    return started_axes > 0;
+}
 
-    if (!all_started) {
-        // 已启动的轴先停掉，避免半启动状态
-        StopMotor(axis);
+// ============================================================================
+// 双轴按各自角度与方向同时启动
+// ---------------------------------------------------------------------------
+// 与 RotateAxis(Both) 的区别：允许水平/垂直角度与方向不同。
+// 任何一轴启动失败会停止两轴并返回 false，避免只转一半。
+// ============================================================================
+bool StepperMotor::RotateDual(int h_angle, int h_dir, int v_angle, int v_dir) {
+    if (!mcp_logic::IsValidAngle(h_angle) || !mcp_logic::IsValidAngle(v_angle)) {
+        ESP_LOGE(TAG, "角度无效：必须为 1-360");
         return false;
     }
-    return true;  // 异步启动成功，实际旋转由 timer 在后台完成
+    if (IsBusy()) {
+        ESP_LOGW(TAG, "有电机正忙，请稍后再试");
+        return false;
+    }
+    if (rpm_ < 1 || rpm_ > 15) {
+        ESP_LOGE(TAG, "转速无效：必须为 0-15RPM");
+        return false;
+    }
+
+    const uint32_t interval_us = motor_logic::StepIntervalUs(rpm_);
+    const int h_steps = motor_logic::AngleToSteps(h_angle);
+    const int v_steps = motor_logic::AngleToSteps(v_angle);
+    const int hd = mcp_logic::NormalizeDirection(h_dir);
+    const int vd = mcp_logic::NormalizeDirection(v_dir);
+
+    if (!StartAxisSteps(0, h_steps, hd, interval_us) ||
+        !StartAxisSteps(1, v_steps, vd, interval_us)) {
+        StopMotor(Axis::Both);
+        return false;
+    }
+    return true;
 }
 
 // ============================================================================
@@ -317,25 +362,42 @@ bool StepperMotor::SetSpeed(uint8_t rpm) {
     return true;
 }
 
-void StepperMotor::GetAngles(float& h, float& v) {
+void StepperMotor::GetAngles(float& h, float& v) const {
     h = current_angle_[0];
     v = current_angle_[1];
 }
 
+void StepperMotor::GetResetAngles(float& h, float& v) const {
+    h = reset_base_[0];
+    v = reset_base_[1];
+}
+
+void StepperMotor::GetWakeAngles(float& h, float& v) const {
+    h = wake_angle_[0];
+    v = wake_angle_[1];
+}
+
 void StepperMotor::SaveAsReset(Axis axis) {
     if (axis == Axis::Both) {
-        reset_base_[0] = current_angle_[0]; reset_base_[1] = current_angle_[1];
+        reset_base_[0] = current_angle_[0];
+        reset_base_[1] = current_angle_[1];
     } else {
-        reset_base_[(axis == Axis::Vertical) ? 1 : 0] =
-            current_angle_[(axis == Axis::Vertical) ? 1 : 0];
+        int idx = (axis == Axis::Vertical) ? 1 : 0;
+        reset_base_[idx] = current_angle_[idx];
     }
     SaveToNvs();
     ESP_LOGI(TAG, "已将当前位置设为复位基准点");
 }
 
 void StepperMotor::SaveAsWake(Axis axis) {
-    wake_angle_[(axis == Axis::Vertical) ? 1 : 0] =
-        current_angle_[(axis == Axis::Vertical) ? 1 : 0];
+    // 修复：Axis::Both 时同时保存水平与垂直；原实现只写入索引 0。
+    if (axis == Axis::Both) {
+        wake_angle_[0] = current_angle_[0];
+        wake_angle_[1] = current_angle_[1];
+    } else {
+        int idx = (axis == Axis::Vertical) ? 1 : 0;
+        wake_angle_[idx] = current_angle_[idx];
+    }
     SaveToNvs();
 }
 
@@ -401,32 +463,41 @@ bool StepperMotor::RotateToAngles(float target_h, float target_v) {
     for (int axis = 0; axis < 2; ++axis) {
         const float target = (axis == 0) ? target_h : target_v;
         const float delta = target - current_angle_[axis];
-        // 按 motor_logic 的每圈 4096 拍换算
-        int steps = static_cast<int>(std::fabs(delta) * 4096.0f / 360.0f + 0.5f);
+        // 按 motor_logic 的每圈 4096 拍换算（四舍五入，避免小角度漏转）
+        const int steps = static_cast<int>(std::fabs(delta) * 4096.0f / 360.0f + 0.5f);
         if (steps <= 0) continue;
-        auto& ctx = g_step_ctx[axis];
-        ctx.remaining_steps = steps;
-        ctx.total_steps = steps;
-        ctx.direction = delta >= 0.0f ? 1 : -1;
-        ctx.phase_idx = 0;
-        ctx.save_on_done = true;
-        running_[axis] = true;
-        if (step_timer_[axis] != nullptr) {
-            esp_err_t rc = esp_timer_start_periodic(step_timer_[axis], interval_us);
-            if (rc != ESP_OK) {
-                ESP_LOGE(TAG, "esp_timer_start_periodic failed: 0x%x, axis=%d", rc, axis);
-                running_[axis] = false;
-                ctx.remaining_steps = 0;
-            } else {
-                any_started = true;
-            }
+        const int dir = delta >= 0.0f ? 1 : -1;
+        if (!StartAxisSteps(axis, steps, dir, interval_us)) {
+            // 已启动的轴一起停掉，避免半启动状态
+            StopMotor(Axis::Both);
+            return false;
         }
+        any_started = true;
     }
     return any_started;
 }
 
-bool StepperMotor::SavePreset(const std::string& name) {
-    if (name.empty() || name.size() > 15) return false;
+StepperMotor::PresetResult StepperMotor::GoToReset(std::string& error) {
+    if (IsBusy()) {
+        error = "有电机正忙，请稍后再试";
+        return PresetResult::kBusy;
+    }
+    const float dh = reset_base_[0] - current_angle_[0];
+    const float dv = reset_base_[1] - current_angle_[1];
+    if (std::fabs(dh) < 0.5f && std::fabs(dv) < 0.5f) {
+        error = "云台已在复位基准点附近";
+        return PresetResult::kAtTarget;
+    }
+    if (!RotateToAngles(reset_base_[0], reset_base_[1])) {
+        error = "复位旋转启动失败";
+        return PresetResult::kFailed;
+    }
+    return PresetResult::kOk;
+}
+
+bool StepperMotor::SavePreset(const std::string& raw_name) {
+    if (!mcp_logic::IsValidPresetName(raw_name)) return false;
+    const std::string name = mcp_logic::Trim(raw_name);
     PresetRecord recs[StepperMotor::kMaxPresets];
     int count = 0;
     LoadPresetRecords(recs, count);
@@ -451,7 +522,9 @@ bool StepperMotor::SavePreset(const std::string& name) {
     return ok;
 }
 
-bool StepperMotor::DeletePreset(const std::string& name) {
+bool StepperMotor::DeletePreset(const std::string& raw_name) {
+    if (!mcp_logic::IsValidPresetName(raw_name)) return false;
+    const std::string name = mcp_logic::Trim(raw_name);
     PresetRecord recs[StepperMotor::kMaxPresets];
     int count = 0;
     LoadPresetRecords(recs, count);
@@ -470,7 +543,13 @@ bool StepperMotor::DeletePreset(const std::string& name) {
     return StorePresetRecords(kept, kept_count);
 }
 
-bool StepperMotor::ApplyPreset(const std::string& name, std::string& error) {
+StepperMotor::PresetResult StepperMotor::ApplyPreset(const std::string& raw_name,
+                                                    std::string& error) {
+    if (!mcp_logic::IsValidPresetName(raw_name)) {
+        error = "预设名称无效：长度需为 1-15 个字符且不含控制字符";
+        return PresetResult::kInvalidName;
+    }
+    const std::string name = mcp_logic::Trim(raw_name);
     PresetRecord recs[StepperMotor::kMaxPresets];
     int count = 0;
     LoadPresetRecords(recs, count);
@@ -478,16 +557,22 @@ bool StepperMotor::ApplyPreset(const std::string& name, std::string& error) {
         if (std::strcmp(recs[i].name, name.c_str()) != 0) continue;
         if (IsBusy()) {
             error = "有电机正忙，请稍后再试";
-            return false;
+            return PresetResult::kBusy;
+        }
+        const float dh = recs[i].h - current_angle_[0];
+        const float dv = recs[i].v - current_angle_[1];
+        if (std::fabs(dh) < 0.5f && std::fabs(dv) < 0.5f) {
+            error = "已在预设姿态附近";
+            return PresetResult::kAtTarget;
         }
         if (!RotateToAngles(recs[i].h, recs[i].v)) {
-            error = "已在预设姿态附近或启动失败";
-            return false;
+            error = "预设旋转启动失败";
+            return PresetResult::kFailed;
         }
-        return true;
+        return PresetResult::kOk;
     }
     error = "未找到该预设";
-    return false;
+    return PresetResult::kNotFound;
 }
 
 std::string StepperMotor::ListPresetsJson() const {

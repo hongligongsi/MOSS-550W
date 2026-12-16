@@ -9,7 +9,7 @@
 [![Framework](https://img.shields.io/badge/Framework-xiaozhi--esp32-2ea44f.svg)](https://github.com/78/xiaozhi-esp32)
 [![Docs](https://img.shields.io/badge/Wiki-Home-orange.svg)](wiki/Home.md)
 
-> 面向「流浪地球 550W（MOSS）」硬件的 `esp-550w` 板型学习骨架：步进电机云台、双灯链 WS2812、OV2640 摄像头、电量检测、25 个专有 MCP 工具，以及带鉴权的设备端 Web 管理后台。
+> 面向「流浪地球 550W（MOSS）」硬件的 `esp-550w` 板型学习骨架：步进电机云台、双灯链 WS2812、OV2640 摄像头、电量检测、27 个专有 MCP 工具，以及带鉴权的设备端 Web 管理后台。
 >
 > **项目来源**：本项目是基于 [流浪地球 550W（MOSS）小智 AI 生态中枢 V3.0](https://oshwhub.com/zk272761180/v30-wandering-earth-moss550w-xia)（原作者 `zk272761180`）的**学习性二次开发与复刻实现**。固件代码依据公开的硬件原理图、BOM 以及对 V2.1 固件的互操作性分析独立重写，用于个人技术学习与复刻研究。
 >
@@ -26,7 +26,7 @@
 | 双灯链 WS2812 状态机 | 已实现 | 7 种灯效、三层优先级、天眼红灯联动 |
 | OV2640 摄像头 | 已实现 | 初始化、抓帧、镜像与翻转；分辨率/帧率/画质可配置；`Explain()` 云端视觉解释已补全 |
 | 设备端 Web 后台 | 已实现 | `:8080` REST API、口令登录与安全控制、状态面板、灯效、云台、天眼、摄像头配置、日志、配置导入导出 |
-| MCP 工具 | 已实现 | 25 个专有工具 + 4 个框架内置工具（统一错误码、动作互斥、调用日志、姿态预设） |
+| MCP 工具 | 已实现 | 27 个专有工具 + 4 个框架内置工具（统一错误码与引导、动作互斥、结构化日志、姿态预设、按轴并发） |
 | 天眼 MJPEG 推流 | 已实现 | `:80` 视频流、快照、状态 JSON、最多 2 个客户端 |
 | 人形追踪 | 已实现 | 本地 YOLO 行人检测 + 卡尔曼跟踪 + PID 云台，不联网、约 6fps |
 | 本地 OTA 网页托管 | 已实现 | 镜像头/工程名/版本/大小/SHA256 校验、升级进度、失败回滚、独立 OTA 通道 |
@@ -113,7 +113,7 @@ http://moss-admin.local/status     # 推流状态 JSON
 | 激活管理 | 2 | 查询状态、提交激活码 |
 | 其他 | 3 | 播报时间、口令校验、修改唤醒词 |
 | 框架内置 | 4 | 音量、屏幕亮度、主题、拍照 |
-| **合计** | **29** | 25 个专有工具 + 4 个框架内置工具 |
+| **合计** | **31** | 27 个专有工具 + 4 个框架内置工具 |
 
 工具描述与参数面向大模型设计；失败统一返回 `[E_XXX]` 错误码，长时动作由 `ActionGuard` 互斥，调用记录进入 `/api/logs`。
 
@@ -269,7 +269,7 @@ MOSS 的人格、提示词和对话策略配置在小智云端智能体中，不
 | 固件模块如何协作 | [固件架构](wiki/Firmware-Architecture.md) |
 | Web 后台与 API | [Web 管理后台](wiki/Web-Admin.md) |
 | 天眼视频流 | [天眼 MJPEG 推流](wiki/SkyEye-Streaming.md) |
-| 29 个 MCP 工具 | [MCP 工具](wiki/MCP-Tools.md) |
+| 31 个 MCP 工具 | [MCP 工具](wiki/MCP-Tools.md) |
 | 常见问题 | [FAQ](wiki/FAQ.md) |
 | 后续开发计划 | [路线图](wiki/Roadmap.md) |
 | 主工程接入细节 | [INTEGRATION.md](firmware_skeleton/INTEGRATION.md) |

@@ -9,11 +9,13 @@
 // 依赖：mcp_server.h、esp_http_client.h、mbedtls/md.h、esp_efuse_mac.h、nvs.h。
 // 注意：只实现"把用户提供的激活码提交给服务端校验"的客户端流程，不含 challenge 伪造、
 //       密钥提取或任何绕过手段；激活码须由官方渠道合法获取。
-//       HMAC-SHA256 的签名 key 反编译里存在于 .rodata；本文件以占位形式保留 KEY 宏，
-//       请在复刻项目中从反编译报告或固件 .rodata 段填入真实 key。
+//       HMAC-SHA256 的签名 key 不内置在仓库中：优先读取 NVS 命名空间 sys_activation
+//       的 hmac_secret 字符串，其次使用编译时宏 SYSKEY_HMAC_SECRET（由合法授权方注入）。
 // ============================================================================
 #include "mcp_syskey.h"
 #include "mcp_server.h"
+#include "mcp_error.h"
+#include "../mcp_log.h"
 #include "../config.h"
 
 #include <esp_log.h>
@@ -42,12 +44,9 @@ constexpr const char* kChallengePath = "/xiaozhi/activate/challenge";   // 反�
 constexpr const char* kActivatePath  = "/xiaozhi/activate";             // POST 路径
 constexpr const char* kAlgorithm     = "HMAC-SHA256";                   // 载荷里 algorithm 字段值
 
-// ⚠️ 签名 key 占位：从反编译报告或固件 .rodata 段拷贝真实 key 填这里。
-//    骨架故意留空值，避免在对话中泄漏私有密钥（违反原作者授权协议）。
-//    若你有合法渠道拿到 key（例如自己是原项目开发者或获得书面授权），
-//    替换下方 SECRET_KEY 宏定义即可启用完整激活流程。
+// 签名 key 不在源码中硬编码；由合法授权方通过 NVS 或编译宏注入。
 #ifndef SYSKEY_HMAC_SECRET
-#define SYSKEY_HMAC_SECRET ""   // ← TODO: 填真实 HMAC key（反编译 FUN_420161c4 中的 .rodata 字符串）
+#define SYSKEY_HMAC_SECRET ""
 #endif
 
 // NVS 存储键
@@ -55,6 +54,21 @@ constexpr const char* kNvsNamespace = "sys_activation";
 constexpr const char* kNvsKeyActivated = "activated";
 constexpr const char* kNvsKeyTrial = "trial_remaining";
 constexpr const char* kNvsKeyCode = "activation_code";
+constexpr const char* kNvsKeySecret = "hmac_secret";
+
+// 读取签名 key：NVS 优先，其次编译时宏；都未配置时返回空串
+std::string LoadHmacSecret() {
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READONLY, &h) == ESP_OK) {
+        char buf[128] = {};
+        size_t sz = sizeof(buf) - 1;
+        esp_err_t rc = nvs_get_str(h, kNvsKeySecret, buf, &sz);
+        nvs_close(h);
+        if (rc == ESP_OK && buf[0] != '\0') return std::string(buf);
+    }
+    if (strlen(SYSKEY_HMAC_SECRET) > 0) return std::string(SYSKEY_HMAC_SECRET);
+    return {};
+}
 }
 
 // ---------------------------------------------------------------------------
@@ -333,9 +347,14 @@ void RegisterSysKeyTools() {
         }),
         [](const PropertyList& p) -> ToolResult {
             InitFromNvs();
+            const int64_t t0 = McpUptimeMs();
             int pwd = p["activation_password"].value<int>();
             if (pwd < 100000 || pwd > 999999) {
-                return std::string("激活码无效：必须为 6 位数字");
+                McpLogCall("self.SysKeyManager.activate_device", "invalid code", false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kInvalidParam,
+                    "激活码无效：必须为 6 位数字",
+                    "请向用户确认 6 位激活码后重试");
             }
             if (g_activated) {
                 return std::string("设备已激活，无需重复激活");
@@ -352,21 +371,31 @@ void RegisterSysKeyTools() {
                 snprintf(buf, sizeof(buf),
                     "此板子未写入官方批次标记（MAC=%s）。请联系作者获取出货批次号并在出厂烧录时写入 eFuse BLOCK3。"
                     "二手板无售后。", mac_str.c_str());
-                return std::string(buf);
+                McpLogCall("self.SysKeyManager.activate_device", "no board marker", false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kAuthFailed, buf,
+                                         "仅支持写入官方批次标记的设备激活");
             }
 
             if (g_trial_remaining <= 0) {
-                return std::string("体验次数已耗尽，请联系作者获取激活码");
+                return mcp_err::WithHint(mcp_err::kAuthFailed,
+                    "体验次数已耗尽，请联系作者获取激活码",
+                    "请向作者获取 6 位激活码后再次调用本工具");
             }
 
-            // HMAC key 占位检查
-            if (strlen(SYSKEY_HMAC_SECRET) == 0) {
+            // 签名 key：NVS 优先，其次编译期注入；仓库不内置私有密钥
+            const std::string hmac_secret = LoadHmacSecret();
+            if (hmac_secret.empty()) {
                 ESP_LOGW(TAG, "HMAC secret key not configured, activation will fail");
-                return std::string("签名 key 未配置：请在 mcp_syskey.cc 的 SYSKEY_HMAC_SECRET 宏填入反编译 FUN_420161c4 中的密钥");
+                McpLogCall("self.SysKeyManager.activate_device", "hmac secret missing", false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kNotReady,
+                    "设备未配置激活签名 key，无法完成激活",
+                    "请由合法授权方在出厂配置中写入 NVS sys_activation/hmac_secret 或编译宏 SYSKEY_HMAC_SECRET");
             }
 
             std::string serial = GetSerialNumber();
-            ESP_LOGI(TAG, "Activation request: serial=%s pwd=%d", serial.c_str(), pwd);
+            ESP_LOGI(TAG, "Activation request: serial=%s", serial.c_str());
 
             // ① GET challenge（服务端返回随机字节，JSON 格式）
             std::string challenge_url = std::string(kActivateHost) + kChallengePath +
@@ -375,14 +404,19 @@ void RegisterSysKeyTools() {
             if (cr.rc != ESP_OK || cr.status != 200) {
                 ESP_LOGE(TAG, "GET challenge failed: rc=0x%x http=%d body=%s",
                          cr.rc, cr.status, cr.body.c_str());
-                return std::string("获取 challenge 失败：无法连接激活服务器 (HTTP ") +
-                       std::to_string(cr.status) + ")";
+                McpLogCall("self.SysKeyManager.activate_device", "challenge http failed", false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kInternal,
+                    "获取 challenge 失败：无法连接激活服务器 (HTTP " +
+                    std::to_string(cr.status) + ")",
+                    "请检查设备网络与 DNS 后重试");
             }
 
             cJSON* cj = cJSON_Parse(cr.body.c_str());
             if (!cj) {
                 ESP_LOGE(TAG, "challenge JSON parse failed: %s", cr.body.c_str());
-                return std::string("challenge 响应解析失败");
+                return mcp_err::WithHint(mcp_err::kInternal, "challenge 响应解析失败",
+                                         "服务端返回格式异常，请稍后重试");
             }
             cJSON* ch = cJSON_GetObjectItemCaseSensitive(cj, "challenge");
             std::string challenge_str;
@@ -392,7 +426,8 @@ void RegisterSysKeyTools() {
             }
             cJSON_Delete(cj);
             if (challenge_str.empty()) {
-                return std::string("challenge 为空，无法签名");
+                return mcp_err::WithHint(mcp_err::kInternal, "challenge 为空，无法签名",
+                                         "请稍后重试或联系作者确认激活服务状态");
             }
 
             // ② 计算 HMAC-SHA256 签名
@@ -400,9 +435,10 @@ void RegisterSysKeyTools() {
             // 注意：hex(challenge) = challenge 本身（因为服务端已经返回 hex/base64）
             // 反编译里 challenge 字段本身可能就是 hex 或 base64 字符串，这里直接拼接。
             std::string payload = std::string(kAlgorithm) + serial + challenge_str + challenge_str;
-            std::string signature = HmacSha256Hex(SYSKEY_HMAC_SECRET, payload);
+            std::string signature = HmacSha256Hex(hmac_secret, payload);
             if (signature.empty()) {
-                return std::string("HMAC 签名计算失败");
+                return mcp_err::WithHint(mcp_err::kInternal, "HMAC 签名计算失败",
+                                         "请确认签名 key 合法后重试");
             }
             ESP_LOGI(TAG, "HMAC signature computed");
 
@@ -417,7 +453,7 @@ void RegisterSysKeyTools() {
             cJSON_AddStringToObject(body, "algorithm", kAlgorithm);
             cJSON_AddStringToObject(body, "serial_number", serial.c_str());
             cJSON_AddStringToObject(body, "mac", GetMacAddress().c_str());           // ← 新增：原始 MAC
-            cJSON_AddStringToObject(body, "board_marker", GetBoardMarker().c_str());  // ← 新增：eFuse 批次标记
+            cJSON_AddStringToObject(body, "board_marker", board_marker.c_str());      // ← 新增：eFuse 批次标记
             cJSON_AddStringToObject(body, "hw_rev", GetHwRevision().c_str());          // ← 新增：硬件版本
             cJSON_AddStringToObject(body, "challenge", challenge_str.c_str());
             cJSON_AddStringToObject(body, "signature", signature.c_str());
@@ -430,7 +466,10 @@ void RegisterSysKeyTools() {
             HttpResult ar = DoHttp(std::string(kActivateHost) + kActivatePath, "POST", &body_str);
             if (ar.rc != ESP_OK) {
                 ESP_LOGE(TAG, "POST /activate failed: 0x%x", ar.rc);
-                return std::string("无法连接激活服务器");
+                McpLogCall("self.SysKeyManager.activate_device", "activate http failed", false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kInternal, "无法连接激活服务器",
+                                         "请检查网络后重试");
             }
 
             // ④ 解析服务端响应
@@ -441,11 +480,16 @@ void RegisterSysKeyTools() {
                     // 假设成功，保存激活状态
                     g_activated = true; SaveActivated(); SaveCode(pwd);
                     g_restricted_mode = false;   // V2.1：激活成功解除受限
+                    McpLogCall("self.SysKeyManager.activate_device", "activated (plain)", true,
+                               static_cast<int>(McpUptimeMs() - t0));
                     return std::string("设备激活成功,请勿商用！（响应非 JSON，HTTP 200 视为成功）");
                 }
                 char buf[128];
                 snprintf(buf, sizeof(buf), "激活失败 HTTP %d", ar.status);
-                return std::string(buf);
+                McpLogCall("self.SysKeyManager.activate_device", "failed http", false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kAuthFailed, buf,
+                                         "请确认激活码有效且设备未被封禁");
             }
             cJSON* ok = cJSON_GetObjectItemCaseSensitive(resp, "ok");
             cJSON* success = cJSON_GetObjectItemCaseSensitive(resp, "success");
@@ -461,6 +505,8 @@ void RegisterSysKeyTools() {
                 SaveCode(pwd);
                 g_restricted_mode = false;   // V2.1：激活成功解除受限
                 ESP_LOGI(TAG, "Device activated successfully");
+                McpLogCall("self.SysKeyManager.activate_device", "activated", true,
+                           static_cast<int>(McpUptimeMs() - t0));
                 return std::string("设备激活成功,请勿商用！") + (msg_str.empty() ? "" : (" " + msg_str));
             }
 
@@ -471,9 +517,13 @@ void RegisterSysKeyTools() {
             }
             ESP_LOGW(TAG, "activation rejected by server: %s (remaining trial=%d)",
                      msg_str.c_str(), g_trial_remaining);
-            return std::string("激活失败（服务端拒绝）。剩余体验次数: ") +
-                   std::to_string(g_trial_remaining) +
-                   (msg_str.empty() ? "" : ("，原因: " + msg_str));
+            McpLogCall("self.SysKeyManager.activate_device", "rejected", false,
+                       static_cast<int>(McpUptimeMs() - t0));
+            return mcp_err::WithHint(mcp_err::kAuthFailed,
+                std::string("激活失败（服务端拒绝）。剩余体验次数: ") +
+                    std::to_string(g_trial_remaining) +
+                    (msg_str.empty() ? "" : ("，原因: " + msg_str)),
+                "请核对激活码及设备批次白名单状态");
         });
 
     ESP_LOGI("McpSysKey", "激活管理 2 个工具已注册");

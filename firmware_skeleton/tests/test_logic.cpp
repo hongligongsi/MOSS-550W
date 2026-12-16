@@ -17,6 +17,8 @@
 #include "../main/boards/esp-550w/motor_logic.h"
 #include "../main/boards/esp-550w/net_lan.h"
 #include "../main/boards/esp-550w/config_validate.h"
+#include "../main/boards/esp-550w/mcp_logic.h"
+#include "../main/boards/esp-550w/mcp_tools/mcp_error.h"
 
 namespace {
 
@@ -168,6 +170,74 @@ void TestConfigValidate() {
     CHECK(!config_validate::Validate(p, zero, err));
 }
 
+void TestMcpLogic() {
+    using namespace mcp_logic;
+
+    // 文本归一化与确认词
+    CHECK(Trim("  mo si \t\r\n") == "mo si");
+    CHECK(Trim("") == "");
+    CHECK(Trim("   ") == "");
+    CHECK(IsConfirmed("确认"));
+    CHECK(IsConfirmed("  确认 "));
+    CHECK(!IsConfirmed("确定"));
+    CHECK(!IsConfirmed(""));
+
+    // 角度 / 转速 / 方向 / 预设名 / 唤醒灵敏度 / 追踪参数
+    CHECK(IsValidAngle(1));
+    CHECK(IsValidAngle(360));
+    CHECK(!IsValidAngle(0));
+    CHECK(!IsValidAngle(361));
+    CHECK(IsValidRpm(0));
+    CHECK(IsValidRpm(15));
+    CHECK(!IsValidRpm(-1));
+    CHECK(!IsValidRpm(16));
+    CHECK(NormalizeDirection(-5) == -1);
+    CHECK(NormalizeDirection(0) == 1);
+    CHECK(NormalizeDirection(9) == 1);
+    CHECK(IsValidPresetName("home"));
+    CHECK(IsValidPresetName("  左转90  "));
+    CHECK(!IsValidPresetName(""));
+    CHECK(!IsValidPresetName("   "));
+    CHECK(!IsValidPresetName("1234567890123456"));  // 16 字节超限
+    CHECK(!IsValidPresetName("bad\nname"));
+    CHECK(IsValidWakeThreshold(1));
+    CHECK(IsValidWakeThreshold(99));
+    CHECK(!IsValidWakeThreshold(0));
+    CHECK(!IsValidWakeThreshold(100));
+    CHECK(IsValidTrackAction(0));
+    CHECK(IsValidTrackAction(1));
+    CHECK(!IsValidTrackAction(2));
+    CHECK(IsValidKpX10(1));
+    CHECK(IsValidKpX10(200));
+    CHECK(!IsValidKpX10(0));
+    CHECK(!IsValidKpX10(201));
+    CHECK(HasControlChars("a\tb"));
+    CHECK(!HasControlChars("normal"));
+
+    // 高频调用冷却器
+    Cooldown cd(300);
+    CHECK(cd.RemainingMs(0) == 0);
+    CHECK(cd.TryAcquire(1000));
+    CHECK(!cd.TryAcquire(1100));
+    CHECK(cd.RemainingMs(1100) == 200);
+    CHECK(cd.RemainingMs(1300) == 0);
+    CHECK(cd.TryAcquire(1300));
+    cd.Reset();
+    CHECK(cd.TryAcquire(1301));
+    Cooldown cd0(0);
+    CHECK(cd0.TryAcquire(1));
+    CHECK(cd0.TryAcquire(1));
+
+    // 统一错误码格式与引导
+    const std::string basic = mcp_err::Format(mcp_err::kInvalidParam, "参数错误");
+    CHECK(basic == "[E_INVALID_PARAM] 参数错误");
+    const std::string hinted = mcp_err::WithHint(mcp_err::kMotorBusy, "电机正忙", "稍后再试");
+    CHECK(hinted.find("[E_MOTOR_BUSY]") == 0);
+    CHECK(hinted.find("建议：稍后再试") != std::string::npos);
+    CHECK(std::string(mcp_err::DefaultHint(mcp_err::kAuthFailed)).find("口令") != std::string::npos);
+    CHECK(std::string(mcp_err::DefaultHint(mcp_err::kNotFound)).find("预设") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -176,6 +246,7 @@ int main() {
     TestMotorLogic();
     TestNetLan();
     TestConfigValidate();
+    TestMcpLogic();
 
     if (g_failures == 0) {
         std::cout << "ALL TESTS PASSED\n";

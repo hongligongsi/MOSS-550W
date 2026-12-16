@@ -1,7 +1,8 @@
 // ============================================================================
 // 文件：mcp_log.cc
 // 模块：MCP 工具调用日志实现
-// 职责：32 条定长环形缓冲 + 互斥锁；时间戳使用 esp_timer 微秒转毫秒（开机计时）。
+// 职责：32 条定长环形缓冲 + 互斥锁；时间戳使用 esp_timer 微秒转毫秒（开机计时）；
+//       记录成功标记与耗时，便于定位慢调用和失败调用。
 // 依赖：mcp_log.h、esp_timer.h、freertos/FreeRTOS.h、cJSON.h。
 // ============================================================================
 #include "mcp_log.h"
@@ -22,6 +23,8 @@ struct Entry {
     int64_t uptime_ms = 0;
     char tool[kToolMax] = {};
     char detail[kDetailMax] = {};
+    bool ok = true;
+    int duration_ms = -1;
 };
 
 Entry g_entries[kMaxEntries];
@@ -37,10 +40,16 @@ void CopyTruncated(char* dst, size_t dst_size, const std::string& src) {
 }
 }  // namespace
 
-void McpLogCall(const std::string& tool, const std::string& detail) {
+int64_t McpUptimeMs() {
+    return esp_timer_get_time() / 1000;
+}
+
+void McpLogCall(const std::string& tool, const std::string& detail, bool ok, int duration_ms) {
     std::lock_guard<std::mutex> lock(g_mutex);
     Entry& e = g_entries[g_head];
-    e.uptime_ms = esp_timer_get_time() / 1000;
+    e.uptime_ms = McpUptimeMs();
+    e.ok = ok;
+    e.duration_ms = duration_ms;
     CopyTruncated(e.tool, sizeof(e.tool), tool);
     // 单行化：把换行替换为空格，避免日志展示错位
     std::string one_line;
@@ -63,6 +72,8 @@ std::string McpLogToJson() {
         cJSON_AddNumberToObject(item, "t", static_cast<double>(e.uptime_ms));
         cJSON_AddStringToObject(item, "tool", e.tool);
         cJSON_AddStringToObject(item, "detail", e.detail);
+        cJSON_AddBoolToObject(item, "ok", e.ok);
+        cJSON_AddNumberToObject(item, "ms", e.duration_ms);
         cJSON_AddItemToArray(arr, item);
     }
     char* text = cJSON_PrintUnformatted(arr);

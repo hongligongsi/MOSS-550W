@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+MCP 工具集成契约测试（不依赖 ESP-IDF / 开发板）
+
+把 mcp_tools/*.cc 当作待集成固件源码，做静态契约校验：
+  1) 27 个专有工具全部注册、名称唯一、无拼写回归、与框架内置工具不冲突；
+  2) 每个工具都有非空描述与 ToolResult 回调；
+  3) 参数边界（角度/方向/转速/追踪 action/kp/阈值）符合约定；
+  4) 所有工具模块使用统一错误码 [E_XXX] 与 WithHint 引导；
+  5) 关键功能点存在：双轴独立启动、停止/回零、天眼错误原因、OTA 自动关天眼、
+     结构化工具日志（ok/ms）、NVS/编译宏签名 key 注入（不硬编码）。
+用法：python tests/test_mcp_integration.py
+"""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BOARD = ROOT / "main" / "boards" / "esp-550w"
+TOOLS = BOARD / "mcp_tools"
+
+EXPECTED_TOOLS = {
+    # 姿态控制 14
+    "self.motion.get_both_angles",
+    "self.motion.rotate_horizontal",
+    "self.motion.rotate_vertical",
+    "self.motion.rotate_both",
+    "self.motion.stop",
+    "self.motion.save_current_as_reset",
+    "self.motion.save_current_as_wake",
+    "self.motion.go_to_reset",
+    "self.motion.set_speed_both",
+    "self.motion.get_status",
+    "self.motion.save_preset",
+    "self.motion.list_presets",
+    "self.motion.apply_preset",
+    "self.motion.delete_preset",
+    # 天眼与视觉 5
+    "self.SkyEye.start",
+    "self.SkyEye.stop",
+    "self.SkyEye.get_status",
+    "self.SkyEye.get_ip",
+    "self.vision.track_person",
+    # 本地 OTA 3
+    "self.LocalOTA.start",
+    "self.LocalOTA.stop",
+    "self.LocalOTA.rollback",
+    # 激活管理 2
+    "self.SysKeyManager.check_device_activation",
+    "self.SysKeyManager.activate_device",
+    # 其他 3
+    "self.system.announce_time",
+    "self.system.verifyUserPwd",
+    "self.system.set_wake_word",
+}
+
+BUILTIN_TOOLS = {
+    "self.audio_speaker.set_volume",
+    "self.screen.set_brightness",
+    "self.screen.set_theme",
+    "self.camera.take_photo",
+}
+
+failures = []
+
+
+def check(cond: bool, msg: str) -> None:
+    if not cond:
+        failures.append(msg)
+
+
+def read(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+
+def main() -> int:
+    tool_files = sorted(TOOLS.glob("*.cc"))
+    check(len(tool_files) == 5, f"应存在 5 个 MCP 工具源文件，实际 {len(tool_files)}")
+
+    found = []
+    for p in tool_files:
+        text = read(p)
+        names = re.findall(r'AddTool\(\s*"([^"]+)"', text)
+        found.extend((n, p.name) for n in names)
+        # 描述与回调完整性：每个 AddTool 后面应能匹配到 -> ToolResult
+        calls = list(re.finditer(r'AddTool\(\s*"([^"]+)"', text))
+        for m in calls:
+            tail = text[m.start():m.start() + 900]
+            check("-> ToolResult" in tail, f"{m.group(1)} 缺少 ToolResult 回调")
+            check("）-> ToolResult" in tail or ") -> ToolResult" in tail,
+                  f"{m.group(1)} 回调格式异常")
+        # 统一错误码、引导与日志
+        check("mcp_err::" in text, f"{p.name} 未使用统一错误码 mcp_err")
+        check("mcp_err::WithHint" in text, f"{p.name} 未使用带引导的错误格式 WithHint")
+        check("McpLogCall" in text, f"{p.name} 未记录工具调用日志")
+        check("骨架占位" not in text, f"{p.name} 仍含骨架占位回调")
+        check("TODO" not in text, f"{p.name} 仍含 TODO 占位")
+
+    names = [n for n, _ in found]
+    check(len(names) == len(set(names)), "存在重复注册的 MCP 工具名")
+    actual = set(names)
+    missing = EXPECTED_TOOLS - actual
+    extra = actual - EXPECTED_TOOLS
+    check(not missing, f"缺少预期工具: {sorted(missing)}")
+    check(not extra, f"出现未预期工具: {sorted(extra)}")
+    check(not (actual & BUILTIN_TOOLS), "板型工具与框架内置工具重名")
+
+    stepper = read(TOOLS / "mcp_stepper.cc")
+    skyeye = read(TOOLS / "mcp_skyeye.cc")
+    ota = read(TOOLS / "mcp_local_ota.cc")
+    motion = read(TOOLS / "mcp_motion.cc")
+    syskey = read(TOOLS / "mcp_syskey.cc")
+    log_cc = read(BOARD / "mcp_log.cc")
+
+    # 参数边界
+    check('Property("action", kPropertyTypeInteger, 1, 0, 1)' in skyeye,
+          "track_person action 边界应为 0..1")
+    check('Property("kp_x10", kPropertyTypeInteger, 60, 1, 200)' in skyeye,
+          "track_person kp_x10 边界应为 1..200")
+    check("Property(\"threshold\", kPropertyTypeInteger" in motion and ", 1, 99)" in motion,
+          "set_wake_word threshold 边界应为 1..99")
+
+    # 关键功能与修复
+    check("RotateDual(" in stepper and "RotateDual(" in read(BOARD / "stepper_motor.cc"),
+          "缺少双轴独立旋转 RotateDual 实现/调用")
+    check("self.motion.stop" in stepper and "self.motion.go_to_reset" in stepper,
+          "缺少 stop / go_to_reset 工具")
+    check("PresetResult::kAtTarget" in stepper,
+          "apply_preset 应区分已在目标附近的情况")
+    check("GetSkyEyeLastError" in skyeye and "GetSkyEyeLastError" in read(TOOLS / "mcp_skyeye.h"),
+          "天眼工具应能返回具体启动/停止失败原因")
+    check("IsSkyEyeRunning()" in ota and "SetSkyEyeRunning(false)" in ota,
+          "LocalOTA.start 应先关闭天眼释放端口")
+    check("LoadHmacSecret" in syskey and "hmac_secret" in syskey,
+          "签名 key 应支持 NVS/编译宏注入")
+    check('"ok"' in log_cc and '"ms"' in log_cc,
+          "MCP 调用日志应包含结构化 ok/ms 字段")
+    check("mcp_logic::Cooldown" in skyeye and "class Cooldown" in read(BOARD / "mcp_logic.h"),
+          "高频切换天眼应带 Cooldown 防抖")
+    check("mcp_logic::IsValidAngle" in stepper and "mcp_logic::IsValidPresetName" in stepper,
+          "姿态工具应复用 mcp_logic 参数校验")
+    check("IsAxisBusy" in read(BOARD / "stepper_motor.cc"),
+          "电机应按轴判断忙闲，允许水平/垂直并发")
+
+    if failures:
+        print("[FAIL] MCP 集成契约测试：")
+        for f in failures:
+            print("  - " + f)
+        return 1
+    print(f"[OK] MCP 集成契约测试通过（{len(actual)} 个专有工具 + {len(BUILTIN_TOOLS)} 个框架内置）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

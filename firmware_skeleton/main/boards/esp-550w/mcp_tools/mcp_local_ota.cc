@@ -1,6 +1,6 @@
 // ============================================================================
 // 文件：mcp_tools/mcp_local_ota.cc
-// 模块：本地 OTA MCP 工具（2 个）
+// 模块：本地 OTA MCP 工具（3 个）
 // 职责：注册 self.LocalOTA.start/stop；start 需二次确认，开启时关闭天眼避免端口冲突；
 //       真正启动独立 esp_http_server 托管精简 OTA 上传页，注册 POST /upload（esp_ota 写入）、
 //       GET /Now（当前固件信息 JSON）、GET /status（OTA 运行状态）。
@@ -13,6 +13,7 @@
 #include "mcp_server.h"
 #include "mcp_skyeye.h"
 #include "mcp_error.h"
+#include "mcp_logic.h"
 #include "../mcp_log.h"
 #include "../config.h"   // 统一版本定义 FW_VERSION / ESP550W_HW_VERSION
 #include "../ota_logic.h"
@@ -665,29 +666,51 @@ void RegisterLocalOtaTools() {
         }),
         [](const PropertyList& p) -> ToolResult {
             CHECK_RESTRICTED()
+            const int64_t t0 = McpUptimeMs();
             std::string confirm = p["confirm"].value<std::string>();
-            // 二次确认：必须再次明确"确认"，防止 AI 误触导致服务异常
-            if (confirm != "确认") {
-                return std::string("需要再次询问是否'确认'开启本地OTA服务");
+            // 二次确认：允许前后空白，必须明确包含"确认"二字，防止 AI 误触导致服务异常
+            if (!mcp_logic::IsConfirmed(confirm)) {
+                McpLogCall("self.LocalOTA.start", "confirm required", false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kInvalidParam,
+                    "需要再次询问用户是否确认开启本地OTA服务",
+                    "请先向用户说明影响，待用户明确回复后以 confirm=\"确认\" 重新调用");
             }
             if (g_ctx.running || g_local_ota_running) {
-                return mcp_err::Format(mcp_err::kConflict, "本地OTA服务已在运行");
+                return mcp_err::WithHint(mcp_err::kConflict, "本地OTA服务已在运行",
+                                         "可直接打开页面升级，或先调用 self.LocalOTA.stop 关闭");
+            }
+            // 描述承诺：启动 OTA 前先关闭天眼，释放 80 端口；若仍有观看客户端则拒绝并提示
+            if (IsSkyEyeRunning()) {
+                if (!SetSkyEyeRunning(false)) {
+                    McpLogCall("self.LocalOTA.start", "skyeye clients connected", false,
+                               static_cast<int>(McpUptimeMs() - t0));
+                    return mcp_err::WithHint(mcp_err::kConflict,
+                        "启动本地OTA前需要关闭天眼，但天眼仍有客户端正在观看",
+                        "请先关闭天眼网页，再重新调用 self.LocalOTA.start");
+                }
             }
             // 动作互斥：长时独占动作（天眼/OTA）同一时刻只允许一个
             if (!ActionGuard::GetInstance().Acquire("local_ota")) {
-                return mcp_err::Format(mcp_err::kBusy,
-                    "其它独占动作正在进行：" + ActionGuard::GetInstance().Owner() + "，请先停止后再试");
+                const std::string owner = ActionGuard::GetInstance().Owner();
+                return mcp_err::WithHint(mcp_err::kBusy,
+                    "其它独占动作正在进行：" + owner,
+                    owner == "skyeye" ? "请先调用 self.SkyEye.stop 关闭天眼后再试"
+                                      : "请先停止占用独占动作的服务后重试");
             }
             esp_err_t err = OtaServerStart();
             if (err != ESP_OK) {
                 ActionGuard::GetInstance().Release("local_ota");
                 char buf[128];
                 snprintf(buf, sizeof(buf), "OTA 服务启动失败 (0x%x)：端口可能被配网 portal 占用", err);
-                McpLogCall("self.LocalOTA.start", std::string("failed: ") + buf);
-                return mcp_err::Format(mcp_err::kInternal, buf);
+                McpLogCall("self.LocalOTA.start", std::string("failed: ") + buf, false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kInternal, buf,
+                                         "请检查 80 端口占用（配网/HTTP 服务），或重启设备后重试");
             }
             g_local_ota_running = true;
-            McpLogCall("self.LocalOTA.start", "started");
+            McpLogCall("self.LocalOTA.start", "started", true,
+                       static_cast<int>(McpUptimeMs() - t0));
             return std::string("本地OTA服务已启动，请在浏览器打开 http://moss-ota.local 或 http://") +
                    LocalIpStr() +
                    "（若 80 端口被占用会 fallback 到 8080）";
@@ -700,7 +723,8 @@ void RegisterLocalOtaTools() {
         [](const PropertyList&) -> ToolResult {
             CHECK_RESTRICTED()
             if (!g_ctx.running && !g_local_ota_running) {
-                return mcp_err::Format(mcp_err::kNotRunning, "本地OTA服务未在运行");
+                return mcp_err::WithHint(mcp_err::kNotRunning, "本地OTA服务未在运行",
+                                         "无需关闭；如需升级请先调用 self.LocalOTA.start");
             }
             OtaServerStop();
             g_local_ota_running = false;
@@ -718,22 +742,33 @@ void RegisterLocalOtaTools() {
         }),
         [](const PropertyList& p) -> ToolResult {
             CHECK_RESTRICTED()
+            const int64_t t0 = McpUptimeMs();
             std::string confirm = p["confirm"].value<std::string>();
-            if (confirm != "确认") {
-                return std::string("需要再次询问是否'确认'回滚固件");
+            if (!mcp_logic::IsConfirmed(confirm)) {
+                McpLogCall("self.LocalOTA.rollback", "confirm required", false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kInvalidParam,
+                    "需要再次询问用户是否确认回滚固件",
+                    "请先向用户说明会回滚并重启，待用户明确回复后以 confirm=\"确认\" 重新调用");
             }
             const esp_partition_t* running = esp_ota_get_running_partition();
             esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
             if (running == nullptr || esp_ota_get_state_partition(running, &state) != ESP_OK ||
                 state != ESP_OTA_IMG_PENDING_VERIFY) {
-                return mcp_err::Format(mcp_err::kNotRunning, "当前没有可回滚的待确认固件");
+                McpLogCall("self.LocalOTA.rollback", "no pending verify image", false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kNotRunning,
+                    "当前没有可回滚的待确认固件",
+                    "回滚仅在刚升级完成且尚未确认的 PENDING_VERIFY 状态可用");
             }
-            McpLogCall("self.LocalOTA.rollback", "rollback requested");
+            McpLogCall("self.LocalOTA.rollback", "rollback requested", true,
+                       static_cast<int>(McpUptimeMs() - t0));
             esp_err_t rc = esp_ota_mark_app_invalid_rollback_and_reboot();
             if (rc != ESP_OK) {
                 char buf[96];
                 snprintf(buf, sizeof(buf), "回滚失败 (0x%x)", rc);
-                return mcp_err::Format(mcp_err::kInternal, buf);
+                return mcp_err::WithHint(mcp_err::kInternal, buf,
+                                         "请确认分区表启用了 APP_ROLLBACK_ENABLE 后重试");
             }
             return std::string("已请求回滚，设备即将重启到上一版本");
         });

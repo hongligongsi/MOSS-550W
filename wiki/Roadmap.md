@@ -73,6 +73,7 @@
 | 2026-12-16 | MCP 工具完善 | 预设应用按绝对角度差换算步数并同时启动双轴定时器；`ActionGuard` 互斥天眼与 OTA；所有关键失败带 `[E_XXX]` 前缀 |
 | 2026-12-16 | 工程质量 | 主机测试用 PlatformIO 自带 MinGW g++（GCC 5.1，`-std=c++14`）；CI 的 `esp32-build` 因上游频繁变动暂为信息性任务 |
 | 2026-12-16 | 远程提交与 CI | 主分支提交 `675a38d`（阶段 2–6 代码/文档/测试）；`d687cae` 补齐 `.github/workflows/ci.yml`；GitHub Actions 运行 `49835528713` 整体成功（`host-tests` 11s、`static-analysis` 20s、`esp32-build` 信息性任务） |
+| 2026-12-17 | MCP 工具全面优化 | 新增 `mcp_logic.h` 统一参数校验/确认词/冷却器；修复 `rotate_both` 双轴启动与 `save_current_as_wake` 仅存水平轴问题；新增 `self.motion.stop` / `go_to_reset`；全工具统一 `WithHint` 错误引导与结构化日志（`ok`/`ms`）；天眼记录具体失败原因并防抖；OTA 启动自动关天眼；新增集成契约测试并接入 CI |
 | 2026-12-16 | 灯效控制完善 | `/api/led` 支持 `auto` 恢复设备状态灯效、全局亮度（仅传 brightness 不切效果）、`period`/`period_ms` 兼容与参数校验；`/api/status` 回显当前灯效状态；Web 后台新增自动/亮度控件与状态回显；`ClearOverlay()` 保留天眼红灯优先级 |
 
 ## 未完成项（阻塞原因）

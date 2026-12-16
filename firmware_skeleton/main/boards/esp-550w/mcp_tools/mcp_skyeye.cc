@@ -1,14 +1,16 @@
 // ============================================================================
 // 文件：mcp_tools/mcp_skyeye.cc
-// 模块：天眼视频 MCP 工具（4 个）
-// 职责：注册 self.SkyEye.start/stop/get_status/get_ip，调用 SkyEyeStreamServer 启停 MJPEG 服务，并联动天眼红灯。
+// 模块：天眼视频 MCP 工具（4 个）+ 人形追踪（1 个）
+// 职责：注册 self.SkyEye.start/stop/get_status/get_ip 与 self.vision.track_person，
+//       调用 SkyEyeStreamServer 启停 MJPEG 服务，并联动天眼红灯 / 行人追踪。
 // 依据：反编译 FUN_42020610：推流成功 setRedBreathLevel(...,2)，失败/停止 (...,0)；MossStreamServer 提供视频流。
-// 依赖：mcp_server.h、../skyeye_stream.h、../ws2812_led.h。
+// 依赖：mcp_server.h、mcp_error.h、mcp_logic.h、mcp_log.h、../action_guard.h、../skyeye_stream.h。
 // 注意：MCP 与 Web 后台共享同一服务单例和摄像头指针；启动失败不能点亮红灯，也不能上报运行中。
 // ============================================================================
 #include "mcp_skyeye.h"
 #include "mcp_server.h"
 #include "mcp_error.h"
+#include "mcp_logic.h"
 #include "../mcp_log.h"
 #include "../action_guard.h"
 #include "../skyeye_stream.h"
@@ -28,6 +30,9 @@ extern "C" const char* GetRestrictedReason();
 
 namespace {
 Ov2640Camera* g_skyeye_camera = nullptr;
+std::string g_skyeye_last_error;
+// 防止模型/客户端在短时间内高频重复切换天眼（资源开销大）
+mcp_logic::Cooldown g_skyeye_toggle_cooldown(300);
 }
 
 void SetSkyEyeCamera(Ov2640Camera* camera) {
@@ -38,6 +43,10 @@ bool IsSkyEyeRunning() {
     return SkyEyeStreamServer::GetInstance().IsRunning();
 }
 
+const std::string& GetSkyEyeLastError() {
+    return g_skyeye_last_error;
+}
+
 bool SetSkyEyeRunning(bool running) {
     auto& stream = SkyEyeStreamServer::GetInstance();
 
@@ -45,14 +54,17 @@ bool SetSkyEyeRunning(bool running) {
         if (stream.IsRunning()) {
             // 幂等：已在运行时确保隐私提示灯仍处于常亮状态。
             MossLedStrip::GetInstance().SetRedBreathLevel(2);
+            g_skyeye_last_error.clear();
             return true;
         }
         if (g_skyeye_camera == nullptr) {
+            g_skyeye_last_error = "摄像头未初始化或不可用";
             ESP_LOGE(TAG, "cannot start SkyEye: camera is not available");
             return false;
         }
         // 动作互斥：本地 OTA 等独占动作进行中时拒绝启动天眼
         if (!ActionGuard::GetInstance().Acquire("skyeye")) {
+            g_skyeye_last_error = "其它独占动作正在进行：" + ActionGuard::GetInstance().Owner();
             ESP_LOGW(TAG, "SkyEye blocked by exclusive action: %s",
                      ActionGuard::GetInstance().Owner().c_str());
             return false;
@@ -63,6 +75,7 @@ bool SetSkyEyeRunning(bool running) {
         // 此时保持停止状态和红灯熄灭，避免“假运行”。
         esp_err_t err = stream.Start(g_skyeye_camera, 80, 100);
         if (err != ESP_OK) {
+            g_skyeye_last_error = "推流服务启动失败（80 端口可能被配网/HTTP 服务占用）";
             ESP_LOGE(TAG, "MossStreamServer start failed: 0x%x", err);
             ActionGuard::GetInstance().Release("skyeye");
             MossLedStrip::GetInstance().SetRedBreathLevel(0);
@@ -70,6 +83,7 @@ bool SetSkyEyeRunning(bool running) {
         }
 
         // 对应 FUN_42020610 成功路径：摄像头开始工作，红灯常亮。
+        g_skyeye_last_error.clear();
         MossLedStrip::GetInstance().SetRedBreathLevel(2);
         ESP_LOGI(TAG, "MossStreamServer started at %sstream",
                  stream.GetAccessUrl().c_str());
@@ -81,14 +95,20 @@ bool SetSkyEyeRunning(bool running) {
     // 不能强行 Stop，否则 httpd 断 socket 时摄像头 fb 可能半写状态。
     // 原修复文案："未关闭网页无法关闭天眼的提醒"。
     if (stream.IsRunning() && stream.GetClientCount() > 0) {
+        char buf[128];
+        snprintf(buf, sizeof(buf),
+                 "仍有 %zu 个客户端正在观看天眼视频流，请先关闭浏览器页面",
+                 stream.GetClientCount());
+        g_skyeye_last_error = buf;
         ESP_LOGW(TAG, "refusing to stop SkyEye: %zu client(s) still connected",
                  stream.GetClientCount());
-        // 不 Stop、不灭红灯；返回字符串让 MCP 层直接回复用户
+        // 不 Stop、不灭红灯；返回 false 让 MCP/Web 层提示用户
         return false;
     }
     stream.Stop();
     ActionGuard::GetInstance().Release("skyeye");
     MossLedStrip::GetInstance().SetRedBreathLevel(0);
+    g_skyeye_last_error.clear();
     ESP_LOGI(TAG, "MossStreamServer stopped");
     return true;
 }
@@ -97,17 +117,27 @@ void RegisterSkyEyeTools() {
     auto& mcp = McpServer::GetInstance();
 
     mcp.AddTool("self.SkyEye.start",
-        "开启天眼服务，启动后可通过 http://moss-admin.local 在局域网网页查看实时画面",
+        "开启天眼服务，启动后可通过 http://moss-admin.local 在局域网网页查看实时画面；"
+        "启动失败时会返回具体原因与处理建议",
         PropertyList(),
         [](const PropertyList&) -> ToolResult {
             CHECK_RESTRICTED()
+            const int64_t t0 = McpUptimeMs();
+            if (!g_skyeye_toggle_cooldown.TryAcquire(static_cast<uint64_t>(t0))) {
+                return mcp_err::WithHint(mcp_err::kBusy, "天眼刚被操作过，请稍后再试",
+                                         "等待约 0.3 秒后重试，避免高频重复启停");
+            }
             if (!SetSkyEyeRunning(true)) {
-                McpLogCall("self.SkyEye.start", "failed");
-                return mcp_err::Format(mcp_err::kConflict,
-                    "天眼启动失败：请确认摄像头正常、80 端口未被配网服务占用，且没有 OTA 等独占动作正在进行");
+                const std::string reason = g_skyeye_last_error.empty()
+                    ? "摄像头不可用或 80 端口被占用" : g_skyeye_last_error;
+                McpLogCall("self.SkyEye.start", "failed: " + reason, false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kConflict, "天眼启动失败：" + reason,
+                    "请确认摄像头正常；若本地 OTA 正在运行，请先调用 self.LocalOTA.stop");
             }
             auto& stream = SkyEyeStreamServer::GetInstance();
-            McpLogCall("self.SkyEye.start", "started");
+            McpLogCall("self.SkyEye.start", "started", true,
+                       static_cast<int>(McpUptimeMs() - t0));
             return std::string("天眼服务已启动，请在浏览器打开 ") +
                    stream.GetAccessUrl() + "stream";
         });
@@ -117,19 +147,33 @@ void RegisterSkyEyeTools() {
         PropertyList(),
         [](const PropertyList&) -> ToolResult {
             CHECK_RESTRICTED()
+            const int64_t t0 = McpUptimeMs();
+            if (!g_skyeye_toggle_cooldown.TryAcquire(static_cast<uint64_t>(t0))) {
+                return mcp_err::WithHint(mcp_err::kBusy, "天眼刚被操作过，请稍后再试",
+                                         "等待约 0.3 秒后重试");
+            }
             // V2.1 新增：未关闭网页无法关闭天眼 —— client_count > 0 时拒绝停止
             auto& stream = SkyEyeStreamServer::GetInstance();
             if (stream.IsRunning() && stream.GetClientCount() > 0) {
-                char buf[128];
+                char buf[160];
                 snprintf(buf, sizeof(buf),
                     "还有 %zu 个客户端正在观看天眼视频流，请先关闭浏览器页面（http://moss-admin.local）再重试关闭",
                     stream.GetClientCount());
-                return std::string(buf);
+                McpLogCall("self.SkyEye.stop", "clients still connected", false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kBusy, buf,
+                                         "关闭所有天眼观看页面后重新调用 self.SkyEye.stop");
             }
             if (!SetSkyEyeRunning(false)) {
-                return mcp_err::Format(mcp_err::kBusy, "天眼关闭失败，请稍后重试");
+                const std::string reason = g_skyeye_last_error.empty()
+                    ? "未知原因" : g_skyeye_last_error;
+                McpLogCall("self.SkyEye.stop", "failed: " + reason, false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kBusy, "天眼关闭失败：" + reason,
+                                         "请稍后重试，或检查 Web 后台是否仍有流连接");
             }
-            McpLogCall("self.SkyEye.stop", "stopped");
+            McpLogCall("self.SkyEye.stop", "stopped", true,
+                       static_cast<int>(McpUptimeMs() - t0));
             return std::string("天眼服务已关闭");
         });
 
@@ -139,8 +183,8 @@ void RegisterSkyEyeTools() {
         [](const PropertyList&) -> ToolResult {
             CHECK_RESTRICTED()
             auto& stream = SkyEyeStreamServer::GetInstance();
-            if (!stream.IsRunning()) return mcp_err::Format(mcp_err::kNotRunning, "已停止");
-            return std::string("运行中，当前客户端 ") +
+            if (!stream.IsRunning()) return std::string("天眼已停止（未运行）");
+            return std::string("天眼运行中，当前客户端 ") +
                    std::to_string(stream.GetClientCount());
         });
 
@@ -151,34 +195,64 @@ void RegisterSkyEyeTools() {
             CHECK_RESTRICTED()
             auto& stream = SkyEyeStreamServer::GetInstance();
             if (!stream.IsRunning()) {
-                return std::string("天眼未运行，请先调用 self.SkyEye.start");
+                return mcp_err::WithHint(mcp_err::kNotRunning, "天眼未运行",
+                                         "请先调用 self.SkyEye.start，再用本工具获取视频地址");
             }
             return stream.GetAccessUrl() + "stream";
         });
 
     // ---- 人形追踪：本地 YOLO 行人检测 + 卡尔曼跟踪 + PID 云台 ----
     mcp.AddTool("self.vision.track_person",
-        "开启或关闭人形追踪。开启后摄像头本地检测行人并驱动云台自动跟随（约6fps，占用CPU，不联网）。action=1开启，0关闭；可选kp_x10调PID比例",
+        "开启或关闭人形追踪。开启后摄像头本地检测行人并驱动云台自动跟随（约6fps，占用CPU，不联网）。"
+        "action=1开启，0关闭；可选kp_x10调PID比例（1-200，默认60即kp=6.0）",
         PropertyList({
-            Property("action", kPropertyTypeInteger, 1),
-            Property("kp_x10", kPropertyTypeInteger, 60),
+            Property("action", kPropertyTypeInteger, 1, 0, 1),
+            Property("kp_x10", kPropertyTypeInteger, 60, 1, 200),
         }),
         [](const PropertyList& p) -> ToolResult {
             CHECK_RESTRICTED()
+            const int64_t t0 = McpUptimeMs();
             int action = p["action"].value<int>();
-            auto& track = PersonTrack::GetInstance();
-            if (action == 1) {
-                esp_err_t err = track.Start();
-                if (err != ESP_OK) return std::string("追踪启动失败：摄像头不可用或检测器初始化失败");
-                int kp = p["kp_x10"].value<int>();
-                if (kp > 0) track.SetPidGains(kp / 10.0f, 0.0f, 1.5f, 0.06f);
-                McpLogCall("self.vision.track_person", "start");
-                return std::string("人形追踪已开启，云台将自动跟随画面中的行人");
-            } else {
-                track.Stop();
-                McpLogCall("self.vision.track_person", "stop");
-                return std::string("人形追踪已关闭");
+            if (!mcp_logic::IsValidTrackAction(action)) {
+                return mcp_err::WithHint(mcp_err::kInvalidParam,
+                    "action 参数无效：必须为 0（关闭）或 1（开启）",
+                    "例如 action=1 开启追踪，action=0 关闭追踪");
             }
+            int kp = p["kp_x10"].value<int>();
+            if (!mcp_logic::IsValidKpX10(kp)) {
+                return mcp_err::WithHint(mcp_err::kInvalidParam,
+                    "kp_x10 参数无效：必须为 1-200",
+                    "默认 60（kp=6.0），值越大跟随越快但越容易抖动");
+            }
+            auto& track = PersonTrack::GetInstance();
+            if (action == mcp_logic::kTrackOn) {
+                bool already = track.IsRunning();
+                esp_err_t err = track.Start();
+                if (err != ESP_OK) {
+                    McpLogCall("self.vision.track_person", "start failed", false,
+                               static_cast<int>(McpUptimeMs() - t0));
+                    return mcp_err::WithHint(mcp_err::kConflict,
+                        "追踪启动失败：摄像头不可用或检测器初始化失败",
+                        "请确认摄像头已初始化、未被天眼独占，并稍后重试");
+                }
+                track.SetPidGains(kp / 10.0f, 0.0f, 1.5f, 0.06f);
+                McpLogCall("self.vision.track_person",
+                           std::string(already ? "update gains" : "start") +
+                           " kp_x10=" + std::to_string(kp), true,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return std::string(already
+                    ? "人形追踪已在运行，已更新 PID 参数"
+                    : "人形追踪已开启，云台将自动跟随画面中的行人");
+            }
+            if (!track.IsRunning()) {
+                McpLogCall("self.vision.track_person", "already stopped", true,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return std::string("人形追踪未开启，无需关闭");
+            }
+            track.Stop();
+            McpLogCall("self.vision.track_person", "stop", true,
+                       static_cast<int>(McpUptimeMs() - t0));
+            return std::string("人形追踪已关闭");
         });
 
     ESP_LOGI(TAG, "天眼 4 个工具 + 人形追踪 1 个工具已注册");

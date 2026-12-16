@@ -15,6 +15,11 @@
 
 static const char* TAG = "PersonTrack";
 
+PersonTrack& PersonTrack::GetInstance() {
+    static PersonTrack instance;
+    return instance;
+}
+
 esp_err_t PersonTrack::Start() {
     if (running_.load(std::memory_order_acquire)) return ESP_OK;
     if (camera_ == nullptr) {
