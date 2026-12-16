@@ -11,6 +11,7 @@
 #include "mcp_server.h"
 #include "system_reset.h"
 #include "camera_ov2640.h"
+#include "stepper_motor.h"
 #include "camera_config.h"
 #include "person_track.h"
 #include "board_info.h"
@@ -271,4 +272,18 @@ std::string Esp550wBoard::GetDeviceStatusJson() {
     // 基类已含 system/network/volume 等，这里可追加电机角度、电量等
     // 完整实现见反编译 GetDeviceStatusJson；骨架保留基础行为
     return base;
+}
+
+// ============================================================================
+// 唤醒回调：云台转到已保存的唤醒姿态
+// ----------------------------------------------------------------------------
+// 规则：
+//   - 开机姿态固定 0 度（StepperMotor::LoadFromNvs 不恢复上次断电角度）；
+//   - 唤醒词命中时转到 NVS 保存的 wake_angle_（通过 self.motion.save_current_as_wake 保存）；
+//     若从未保存过唤醒姿态，wake_angle_ 默认 {0,0}，即保持 0 度不动作；
+//   - 电机忙（如正在追踪/手动旋转）时跳过本次，不打断正在进行的动作。
+// ============================================================================
+void Esp550wBoard::OnWakeWordDetected(const std::string& wake_word) {
+    ESP_LOGI(TAG, "Wake word '%s' detected: moving gimbal to wake angle", wake_word.c_str());
+    StepperMotor::GetInstance().RotateToWakeAngle();
 }

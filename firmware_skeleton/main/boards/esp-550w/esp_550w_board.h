@@ -73,6 +73,9 @@ public:
 
     // 设备状态 JSON（电量 + 板型信息，供 self.get_device_status 工具用）
     virtual std::string GetDeviceStatusJson() override;
+
+    // 唤醒词命中：云台转到已保存的唤醒姿态（开机默认 0 度）
+    virtual void OnWakeWordDetected(const std::string& wake_word) override;
 };
 
 // 框架工厂宏：生成 create_board()，Board::GetInstance() 靠它构造本类实例

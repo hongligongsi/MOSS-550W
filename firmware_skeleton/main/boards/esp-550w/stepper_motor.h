@@ -119,6 +119,9 @@ public:
     // 旋转到指定绝对姿态（两轴可同时、不同步数）
     bool RotateToAngles(float target_h, float target_v);
 
+    // 旋转到已保存的唤醒姿态（wake_angle_）；已在目标附近返回 false 不动作
+    bool RotateToWakeAngle();
+
     // 姿态预设应用结果（区分未找到/忙/已在目标附近/启动失败，便于 MCP 映射正确错误码）
     enum class PresetResult : uint8_t {
         kOk = 0,

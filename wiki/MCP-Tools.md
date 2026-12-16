@@ -39,7 +39,7 @@ self.<模块>.<功能>
 | `self.motion.rotate_both` | `horizontal_angle`、`vertical_angle` 1-360 | 双轴按各自角度同时启动 |
 | `self.motion.stop` | 无 | 立即停止双轴（幂等） |
 | `self.motion.save_current_as_reset` | 无 | 保存当前位置为复位基准点 |
-| `self.motion.save_current_as_wake` | 无 | 保存当前位置为唤醒姿态 |
+| `self.motion.save_current_as_wake` | 无 | 保存当前位置为唤醒姿态（唤醒词命中时云台自动转回；开机默认 0 度） |
 | `self.motion.go_to_reset` | 无 | 旋转回已保存的复位基准点 |
 | `self.motion.set_speed_both` | `rpm` 0-15 | 设置双轴转速（0 按最低 1 RPM 执行） |
 | `self.motion.get_status` | 无 | 双轴忙闲、当前角度、转速、复位基准 |

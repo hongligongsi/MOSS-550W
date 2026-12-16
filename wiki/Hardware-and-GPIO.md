@@ -42,6 +42,13 @@ ESP32-S3 -> 74HC595D -> ULN2003 -> 24BYJ48
 
 74HC595 的 OE 接地、MR 接高，因此不需要额外 MCU 控制。
 
+**角度与唤醒姿态规则：**
+
+- **开机默认 0 度**：每次上电 `StepperMotor` 不恢复断电前角度，`current_angle_` 固定为 `{0, 0}`（`reset_base_`、`wake_angle_`、`rpm` 仍从 NVS 恢复）；
+- **唤醒转到唤醒姿态**：唤醒词命中时，板级 `OnWakeWordDetected` 调 `StepperMotor::RotateToWakeAngle()`，转到通过 `self.motion.save_current_as_wake`（MCP）保存的 `wake_angle_`；
+- 若从未保存过唤醒姿态，`wake_angle_` 默认 `{0, 0}`，唤醒时停在 0 度不动作；电机正忙（追踪/手动旋转中）则跳过本次；
+- 对应上游框架补丁见 `firmware_skeleton/patches/wake-angle.patch`（新增 `Board::OnWakeWordDetected` 虚回调）。
+
 ## WS2812
 
 | 灯链 | GPIO | 数量 |

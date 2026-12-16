@@ -320,16 +320,21 @@ bool StepperMotor::RotateDual(int h_angle, int h_dir, int v_angle, int v_dir) {
 // 读取失败时全部保持头文件里的默认值（角度 0、rpm 5），不阻断启动。
 // ---------------------------------------------------------------------------
 void StepperMotor::LoadFromNvs() {
+    // 开机姿态固定为 0 度（不恢复上次断电角度）；唤醒姿态/复位基准/转速仍持久化。
+    current_angle_[0] = 0.0f;
+    current_angle_[1] = 0.0f;
     nvs_handle_t handle;
     if (nvs_open("moss_motor", NVS_READONLY, &handle) == ESP_OK) {
-        size_t len = sizeof(current_angle_);
-        nvs_get_blob(handle, "angles", current_angle_, &len);
+        // 兼容旧固件：NVS 里可能残留 "angles"，这里刻意读取后丢弃，保证每次上电 0 度
+        float ignored[2];
+        size_t len = sizeof(ignored);
+        nvs_get_blob(handle, "angles", ignored, &len);
         len = sizeof(reset_base_); nvs_get_blob(handle, "reset_base", reset_base_, &len);
         len = sizeof(wake_angle_); nvs_get_blob(handle, "wake_angle", wake_angle_, &len);
         nvs_get_u8(handle, "rpm", &rpm_);
         nvs_close(handle);
-        ESP_LOGI(TAG, "NVS loaded: angles H=%.1f V=%.1f",
-                 current_angle_[0], current_angle_[1]);
+        ESP_LOGI(TAG, "NVS loaded: boot angle H=0.0 V=0.0, wake H=%.1f V=%.1f",
+                 wake_angle_[0], wake_angle_[1]);
     } else {
         ESP_LOGI(TAG, "NVS数据不存在，初始化当前角度为0");
     }
@@ -475,6 +480,24 @@ bool StepperMotor::RotateToAngles(float target_h, float target_v) {
         any_started = true;
     }
     return any_started;
+}
+
+bool StepperMotor::RotateToWakeAngle() {
+    const float dh = wake_angle_[0] - current_angle_[0];
+    const float dv = wake_angle_[1] - current_angle_[1];
+    if (std::fabs(dh) < 0.5f && std::fabs(dv) < 0.5f) {
+        ESP_LOGI(TAG, "已在唤醒姿态附近，无需转动");
+        return false;
+    }
+    if (IsBusy()) {
+        ESP_LOGW(TAG, "电机正忙，跳过唤醒姿态转动");
+        return false;
+    }
+    bool ok = RotateToAngles(wake_angle_[0], wake_angle_[1]);
+    ESP_LOGI(TAG, "唤醒姿态转动%s: H %.1f->%.1f V %.1f->%.1f",
+             ok ? "启动" : "失败", current_angle_[0], wake_angle_[0],
+             current_angle_[1], wake_angle_[1]);
+    return ok;
 }
 
 StepperMotor::PresetResult StepperMotor::GoToReset(std::string& error) {

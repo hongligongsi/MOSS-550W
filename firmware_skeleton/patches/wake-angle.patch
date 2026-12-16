@@ -1,0 +1,26 @@
+diff --git a/main/application.cc b/main/application.cc
+index 06e9904..401a66a 100644
+--- a/main/application.cc
++++ b/main/application.cc
+@@ -940,6 +940,8 @@ void Application::HandleWakeWordDetectedEvent() {
+     auto state = GetDeviceState();
+     auto wake_word = audio_service_.GetLastWakeWord();
+     ESP_LOGI(TAG, "Wake word detected: %s (state: %d)", wake_word.c_str(), (int)state);
++    // 550W 扩展：通知板级执行唤醒动作（如云台转到唤醒姿态）
++    Board::GetInstance().OnWakeWordDetected(wake_word);
+ 
+     if (state == kDeviceStateIdle) {
+         BeginWakeWordInvoke(wake_word);
+diff --git a/main/boards/common/board.h b/main/boards/common/board.h
+index 53dfecb..ce81f82 100644
+--- a/main/boards/common/board.h
++++ b/main/boards/common/board.h
+@@ -89,6 +89,8 @@ public:
+     virtual void SetPowerSaveLevel(PowerSaveLevel level) = 0;
+     virtual std::string GetBoardJson() = 0;
+     virtual std::string GetDeviceStatusJson() = 0;
++    // 550W 扩展：唤醒词命中回调（默认空实现，不影响其他板型）
++    virtual void OnWakeWordDetected(const std::string& wake_word) { (void)wake_word; }
+ };
+ 
+ #define DECLARE_BOARD(BOARD_CLASS_NAME) \

@@ -7,6 +7,7 @@
 | 补丁文件 | 功能 | 改动的上游文件 | 依赖 |
 |---|---|---|---|
 | `wakeword-runtime.patch` | 运行时修改唤醒词 | `main/audio/{audio_engine.h,audio_service.h,audio_service.cc,engines/afe_audio_engine.*,wake_words/custom_wake_word.*}` 共 7 个文件 | ESP32-S3 + PSRAM + MultiNet(mn7) 模型 |
+| `wake-angle.patch` | 唤醒时云台转到唤醒姿态 | `main/boards/common/board.h`、`main/application.cc` 共 2 个文件（新增 `Board::OnWakeWordDetected` 虚回调，默认空实现） | 与板型 `Esp550wBoard::OnWakeWordDetected` 配合 |
 
 ## 应用方法
 
