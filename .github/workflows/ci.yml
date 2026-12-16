@@ -1,0 +1,109 @@
+# ============================================================================
+# CI 流水线（Roadmap 第六阶段「增加 CI」）
+#  - host-tests: 主机单元测试（纯逻辑头文件）+ Python 静态校验 + 生成页一致性
+#  - static-analysis: clang-tidy 静态分析
+#  - esp32-build: ESP-IDF 固件构建（需要上游 xiaozhi-esp32，当前为信息性任务）
+# ============================================================================
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y g++ python3
+
+      - name: Host unit tests (pure logic headers)
+        run: |
+          g++ -std=c++14 -Wall -Wextra -Werror -O2 \
+            -I firmware_skeleton/main/boards/esp-550w \
+            firmware_skeleton/tests/test_logic.cpp -o /tmp/test_logic
+          /tmp/test_logic
+
+      - name: Config.json validation
+        run: python3 firmware_skeleton/tools/validate_config_json.py
+
+      - name: MCP bounds & OTA capability static checks
+        run: python3 firmware_skeleton/tests/test_mcp_bounds.py
+
+      - name: Python syntax check
+        run: python3 -m py_compile ota_helper.py board_verify.py
+
+      - name: Admin page in sync with generator
+        run: |
+          cd firmware_skeleton/main/boards/esp-550w
+          python3 tools/gen_admin_page.py
+          cd -
+          git diff --exit-code -- firmware_skeleton/main/boards/esp-550w/admin_page.cc \
+                                firmware_skeleton/main/boards/esp-550w/admin_page.h
+
+  static-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang-tidy
+        run: sudo apt-get update && sudo apt-get install -y clang-tidy g++
+      - name: Run clang-tidy on host-testable sources
+        run: |
+          clang-tidy firmware_skeleton/tests/test_logic.cpp -- \
+            -std=c++14 -I firmware_skeleton/main/boards/esp-550w
+
+  esp32-build:
+    # 信息性任务：板型需要合入上游 xiaozhi-esp32 后编译，上游接口变动频繁，
+    # 因此不阻塞主分支；待集成脚本稳定后去掉 continue-on-error。
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v6.1.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone upstream xiaozhi-esp32
+        run: git clone --depth 1 https://github.com/78/xiaozhi-esp32.git /tmp/xiaozhi
+      - name: Copy esp-550w board into upstream
+        run: cp -r firmware_skeleton/main/boards/esp-550w /tmp/xiaozhi/main/boards/
+      - name: Apply integration patches
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          # 1) 在板型选择中加入 ESP 550W
+          kc = Path('/tmp/xiaozhi/main/Kconfig.projbuild')
+          text = kc.read_text(encoding='utf-8')
+          if 'BOARD_TYPE_ESP_550W' not in text:
+              marker = 'choice BOARD_TYPE'
+              idx = text.find(marker)
+              if idx >= 0:
+                  entry = ('\n    config BOARD_TYPE_ESP_550W\n'
+                           '        bool "ESP 550W (MOSS) replica board"\n')
+                  end = text.find('endchoice', idx)
+                  text = text[:end] + entry + text[end:]
+                  kc.write_text(text, encoding='utf-8')
+          # 2) main CMakeLists 增加板型源文件与组件依赖
+          cm = Path('/tmp/xiaozhi/main/CMakeLists.txt')
+          ctext = cm.read_text(encoding='utf-8')
+          if 'CONFIG_BOARD_TYPE_ESP_550W' not in ctext:
+              block = (
+                  '\nif(CONFIG_BOARD_TYPE_ESP_550W)\n'
+                  '    file(GLOB BOARD_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/boards/esp-550w/*.cc)\n'
+                  '    file(GLOB BOARD_MCP_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/boards/esp-550w/mcp_tools/*.cc)\n'
+                  '    list(APPEND SOURCES ${BOARD_SOURCES} ${BOARD_MCP_SOURCES})\n'
+                  '    file(GLOB BOARD_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/boards/esp-550w/*.h)\n'
+                  '    list(APPEND INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/boards/esp-550w)\n'
+                  'endif()\n')
+              ctext += block
+              cm.write_text(ctext, encoding='utf-8')
+          print('integration patch applied')
+          PY
+      - name: Set target esp32s3 and build
+        run: |
+          cd /tmp/xiaozhi
+          idf.py set-target esp32s3
+          idf.py build 2>&1 | tee /tmp/build.log
+      - name: Warning gate (board sources only)
+        run: python3 firmware_skeleton/tools/check_warnings.py /tmp/build.log --max 0
