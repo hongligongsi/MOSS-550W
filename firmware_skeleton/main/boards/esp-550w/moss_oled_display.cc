@@ -574,6 +574,73 @@ void MossOledDisplay::FillCircle(int cx, int cy, int r, bool on) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 抗锯齿图元：1bpp 屏靠 Bayer 4x4 有序抖动逼近灰阶边缘
+// coverage∈[0,1] 表示该像素"应该点亮"的比例；阈值表让边缘呈现平滑过渡，
+// 比硬边圆更接近真实眼球/瞳孔的柔和轮廓（黑白屏也能做出层次感）。
+// ---------------------------------------------------------------------------
+bool MossOledDisplay::PixelAA(int x, int y, float coverage, bool on) {
+    if (!on) {
+        SetPixel(x, y, false);
+        return true;
+    }
+    if (coverage >= 1.0f) {
+        SetPixel(x, y, true);
+        return true;
+    }
+    if (coverage <= 0.0f) return false;
+    // Bayer 4x4 有序抖动矩阵（0..15），阈值化后得到点阵灰阶
+    static const uint8_t kBayer[4][4] = {
+        { 0,  8,  2, 10},
+        {12,  4, 14,  6},
+        { 3, 11,  1,  9},
+        {15,  7, 13,  5},
+    };
+    const int threshold = kBayer[y & 3][x & 3];   // 0..15
+    if (coverage * 16.0f > static_cast<float>(threshold)) {
+        SetPixel(x, y, true);
+        return true;
+    }
+    return false;
+}
+
+void MossOledDisplay::FillEllipseAA(int cx, int cy, int rx, int ry, bool on) {
+    if (rx <= 0 || ry <= 0) return;
+    const float frx = static_cast<float>(rx);
+    const float fry = static_cast<float>(ry);
+    for (int dy = -ry; dy <= ry; ++dy) {
+        for (int dx = -rx; dx <= rx; ++dx) {
+            const float nx = static_cast<float>(dx) / frx;
+            const float ny = static_cast<float>(dy) / fry;
+            const float d = nx * nx + ny * ny;
+            if (d > 1.15f) continue;
+            // 归一化距离 -> 边缘 coverage：1 为完全内部，靠近轮廓逐渐降低
+            float cov = (1.0f - std::sqrt(d)) * frx * 0.9f + 0.35f;
+            if (cov < 0.0f) cov = 0.0f;
+            if (cov > 1.0f) cov = 1.0f;
+            PixelAA(cx + dx, cy + dy, cov, on);
+        }
+    }
+}
+
+void MossOledDisplay::DrawEllipseAA(int cx, int cy, int rx, int ry, bool on) {
+    if (rx <= 0 || ry <= 0) return;
+    const float frx = static_cast<float>(rx);
+    const float fry = static_cast<float>(ry);
+    for (int dy = -ry - 1; dy <= ry + 1; ++dy) {
+        for (int dx = -rx - 1; dx <= rx + 1; ++dx) {
+            const float nx = static_cast<float>(dx) / frx;
+            const float ny = static_cast<float>(dy) / fry;
+            const float d = std::sqrt(nx * nx + ny * ny);
+            // 轮廓带宽约 1px：|d-1| 越小越接近边缘
+            const float edge = 1.0f - std::fabs(d - 1.0f) * frx * 1.1f;
+            if (edge <= 0.0f) continue;
+            float cov = edge > 1.0f ? 1.0f : edge;
+            PixelAA(cx + dx, cy + dy, cov, on);
+        }
+    }
+}
+
 void MossOledDisplay::DrawLine(int x0, int y0, int x1, int y1, bool on) {
     int dx = std::abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     int dy = -std::abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
@@ -670,70 +737,118 @@ void MossOledDisplay::RenderInfoLocked(int64_t now_ms) {
 }
 
 // ============================================================================
-// MOSS 眼睛与表情
+// MOSS 眼睛与表情（抗锯齿 + 状态机 + 平滑插值，1bpp 黑白屏做出层次感）
+// ----------------------------------------------------------------------------
+// 视觉策略（黑白屏靠"形状 + 抖动灰阶 + 动画节奏"表达生动感）：
+//   1) 眼睛用抗锯齿椭圆（FillEllipseAA/DrawEllipseAA + Bayer 抖动）而非硬边圆，
+//      边缘呈现 2~3 级灰阶过渡，更接近真实眼球的柔和轮廓；
+//   2) 分层绘制：巩膜(白) -> 虹膜环(抖动灰) -> 瞳孔(黑) -> 高光(白点) -> 眼睑(黑覆盖)，
+//      瞳孔位置/大小、眉毛高度按状态平滑插值（gaze_x_/gaze_y_/brow_lift_）；
+//   3) 眨眼不再是"突然消失"：按正弦曲线闭合->睁开（180ms），随机间隔 2.2~4s，
+//      偶尔连眨两次（blink_countdown_），更接近真人眨眼节奏；
+//   4) 各状态加入微动作：待机随机扫视+呼吸缩放、监听瞳孔放大、思考眼球上翻+环绕点、
+//      说话口型波形、追踪连续扫视、锁定取景框+瞳孔追踪、告警震颤+闪烁边框。
 // ============================================================================
 void MossOledDisplay::RenderEyesLocked(Mood mood, int64_t now_ms) {
-    // 眼睛中心与基础半径（中间区域 y=11..51，中线约 31）
-    const int left_cx = 42, right_cx = 86;
-    const int cy = (mood == Mood::Speaking) ? 28 : 31;
-    int r = 12;
-    int look_x = 0, look_y = 0;
-
-    // 眨眼：每 3.6 秒眨一次，持续 120ms（告警/思考除外）
-    bool blinking = false;
-    if (mood == Mood::Idle || mood == Mood::Listening ||
-        mood == Mood::Tracking || mood == Mood::Locked || mood == Mood::Speaking) {
-        blinking = (now_ms % 3600) < 120;
+    // ---- 眨眼状态机（跨帧，成员变量持久化）----
+    if (next_blink_ms_ == 0) {
+        next_blink_ms_ = now_ms + 1500;
     }
+    if (now_ms >= next_blink_ms_ && blink_start_ms_ == 0) {
+        blink_start_ms_ = now_ms;
+        // 约 1/4 概率连眨两下（(now>>9)&3==0），更像真人
+        blink_countdown_ = (((now_ms >> 9) & 3) == 0) ? 2 : 1;
+    }
+    float blink = 0.0f;   // 0=全睁 1=全闭
+    if (blink_start_ms_ != 0) {
+        const int64_t dt = now_ms - blink_start_ms_;
+        const int64_t kDur = 180;
+        if (dt >= kDur) {
+            blink_start_ms_ = 0;
+            if (--blink_countdown_ > 0) {
+                next_blink_ms_ = now_ms + 220;   // 连眨间隔
+            } else {
+                // 随机化下次眨眼时间，避免机械感
+                const uint32_t h = static_cast<uint32_t>(now_ms) * 2654435761u;
+                next_blink_ms_ = now_ms + 2200 + static_cast<int64_t>((h >> 16) % 1800);
+            }
+        } else {
+            // 正弦闭合曲线：快闭慢睁，比线性更像真实眼睑
+            blink = std::sin(static_cast<float>(dt) / kDur * 3.14159f);
+        }
+    }
+    if (mood == Mood::Alert) blink = 0.0f;   // 告警时不眨眼，保持瞪视
+
+    // ---- 眼睛几何（中间区域 y=11..51）----
+    const int left_cx = 40, right_cx = 88;
+    const int base_cy = (mood == Mood::Speaking) ? 28 : 31;
+    int rx = 13, ry = 14;
+    float look_tx = 0.0f, look_ty = 0.0f;   // 目标视线（归一化偏移，单位像素）
+    float brow_target = 0.0f;                // 眉毛目标高度 0..1
+    float eye_scale = 1.0f;                  // 眼睛整体缩放（呼吸/惊讶）
 
     switch (mood) {
         case Mood::Idle: {
-            // 待机：每 1.8 秒轻微扫视（左/中/右/上/下），配合眨眼
-            static const int kLook[5][2] = {{0, 0}, {4, 0}, {-4, 0}, {2, -2}, {-2, 1}};
-            const int idx = static_cast<int>((now_ms / 1800) % 5);
-            look_x = kLook[idx][0];
-            look_y = kLook[idx][1];
+            // 待机：随机扫视（伪随机哈希）+ 呼吸缩放，偶尔看向下方
+            const uint32_t h = static_cast<uint32_t>(now_ms / 2600);
+            const int seq = static_cast<int>((h * 2654435761u) >> 24) % 6;
+            static const float kLook[6][2] = {
+                {0, 0}, {4.5f, 0}, {-4.5f, 0}, {2.5f, -2.5f}, {-2.5f, 1.5f}, {0, 3.0f}};
+            look_tx = kLook[seq][0];
+            look_ty = kLook[seq][1];
+            eye_scale = 1.0f + 0.04f * std::sin(now_ms / 900.0f);   // 呼吸
+            brow_target = 0.35f;
             break;
         }
         case Mood::Listening: {
-            // 监听：眼睛睁大、瞳孔居中，环轻微呼吸
-            r = 13;
-            look_x = 0; look_y = 0;
-            if ((now_ms % 900) < 450) r = 14;
+            // 监听：眼睛睁大、瞳孔居中放大、眉毛微扬
+            rx = 14; ry = 15;
+            look_tx = 0; look_ty = 0;
+            eye_scale = 1.0f + 0.06f * std::sin(now_ms / 420.0f);   // 轻微脉动
+            brow_target = 0.8f;
             break;
         }
         case Mood::Thinking: {
-            // 思考：眼睛往上看，底部三个点轮流点亮
-            look_x = 0; look_y = -4;
-            const int phase = static_cast<int>((now_ms / 180) % 3);
+            // 思考：眼球上翻微偏，三颗点绕圈（不再只是静态轮流）
+            look_tx = 1.5f; look_ty = -5.0f;
+            brow_target = 0.55f;
+            const float ang = now_ms / 220.0f;
             for (int i = 0; i < 3; ++i) {
-                FillCircle(56 + i * 8, 46, (i == phase) ? 2 : 1, true);
+                const float a = ang + i * 2.094f;   // 120° 相位差
+                const int px = 64 + static_cast<int>(std::cos(a) * 12.0f);
+                const int py = 46 + static_cast<int>(std::sin(a) * 4.0f);
+                FillCircle(px, py, (i == 0) ? 2 : 1, true);
             }
             break;
         }
         case Mood::Speaking: {
-            // 说话：瞳孔居中 + 底部声波口型（7 根柱子随正弦起伏）
-            look_x = 0; look_y = 0;
-            for (int i = 0; i < 7; ++i) {
-                const int amp = static_cast<int>(
-                    (std::sin(now_ms / 90.0f + i * 0.9f) + 1.0f) * 2.0f) + 1;
-                FillRect(55 + i * 6, 48 - (amp - 1), 4, amp + 1, true);
+            // 说话：瞳孔随语速轻摆 + 底部口型正弦波（振幅随时间起伏更自然）
+            look_tx = std::sin(now_ms / 260.0f) * 2.2f;
+            look_ty = std::sin(now_ms / 340.0f) * 1.2f;
+            brow_target = 0.5f;
+            for (int i = 0; i < 9; ++i) {
+                const float phase = now_ms / 110.0f + i * 0.55f;
+                const int amp = static_cast<int>((std::sin(phase) + 1.0f) * 2.6f) + 1;
+                const int h = amp * 2 + 1;
+                // 波形柱：底部对齐 y=51，向上生长
+                FillRect(48 + i * 5, 51 - h, 3, h, true);
             }
             break;
         }
         case Mood::Tracking: {
-            // 追踪搜索：眼睛左右持续扫视
-            look_x = static_cast<int>(std::sin(now_ms / 260.0) * 5.0f);
-            look_y = 0;
+            // 追踪搜索：连续扫视（正弦，比步进更顺滑）+ 眉毛微皱
+            look_tx = std::sin(now_ms / 300.0f) * 6.5f;
+            look_ty = std::sin(now_ms / 470.0f) * 1.5f;
+            brow_target = 0.45f;
             break;
         }
         case Mood::Locked: {
-            // 锁定：瞳孔按目标在画面中的位置偏移 + 四角取景框
+            // 锁定：瞳孔平滑跟随目标位置 + 四角取景框 + 眉毛压低（专注）
             const TrackStatus st = PersonTrack::GetInstance().GetStatus();
-            look_x = ClampInt(static_cast<int>((st.cx - 0.5f) * 16.0f), -6, 6);
-            look_y = ClampInt(static_cast<int>((st.cy - 0.5f) * 10.0f), -4, 4);
-            // 取景框四角（8px 角线）
-            const int x0 = 12, y0 = 14, x1 = 115, y1 = 49, arm = 8;
+            look_tx = ClampInt(static_cast<int>((st.cx - 0.5f) * 18.0f), -7, 7);
+            look_ty = ClampInt(static_cast<int>((st.cy - 0.5f) * 11.0f), -5, 5);
+            brow_target = 0.15f;
+            const int x0 = 10, y0 = 13, x1 = 117, y1 = 50, arm = 9;
             DrawLine(x0, y0, x0 + arm, y0); DrawLine(x0, y0, x0, y0 + arm);
             DrawLine(x1, y0, x1 - arm, y0); DrawLine(x1, y0, x1, y0 + arm);
             DrawLine(x0, y1, x0 + arm, y1); DrawLine(x0, y1, x0, y1 - arm);
@@ -741,40 +856,107 @@ void MossOledDisplay::RenderEyesLocked(Mood mood, int64_t now_ms) {
             break;
         }
         case Mood::Alert: {
-            // 告警：眼睛睁到最大、瞳孔缩小，中间闪烁感叹号 + 边框闪烁
-            r = 13;
-            look_x = 0; look_y = 0;
-            if ((now_ms % 600) < 300) {
-                DrawRect(1, 11, kWidth - 2, 40, true);
-                DrawText(62, 23, "!", true, 2);
+            // 告警：瞪大 + 瞳孔缩小 + 水平震颤 + 边框/感叹号闪烁
+            rx = 15; ry = 15;
+            brow_target = 1.0f;
+            const int shake = ((now_ms / 60) % 2) ? 1 : -1;
+            look_tx = static_cast<float>(shake) * 1.2f;
+            look_ty = 0;
+            if ((now_ms % 600) < 320) {
+                DrawRect(1, 11, kWidth - 2, 41, true);
+                DrawRect(3, 13, kWidth - 6, 37, true);
+                DrawText(61, 21, "!", true, 3);
             }
             break;
         }
     }
 
-    auto draw_eye = [&](int cx) {
-        if (blinking) {
-            FillRect(cx - r + 2, cy, 2 * r - 4, 2, true);
-            return;
+    // ---- 平滑插值：视线/眉毛向目标逼近（10Hz 渲染，系数 0.28 约 150ms 到位）----
+    gaze_x_ += (look_tx - gaze_x_) * 0.28f;
+    gaze_y_ += (look_ty - gaze_y_) * 0.28f;
+    brow_lift_ += (brow_target - brow_lift_) * 0.18f;
+
+    const int cy = base_cy;
+    const int irx = static_cast<int>(std::lround(rx * eye_scale));
+    const int iry = static_cast<int>(std::lround(ry * eye_scale));
+    const int look_x = static_cast<int>(std::lround(gaze_x_));
+    const int look_y = static_cast<int>(std::lround(gaze_y_));
+
+    // ---- 眉毛（两段短弧，高度随 brow_lift_ 平滑变化）----
+    const int brow_y = cy - iry - 4 - static_cast<int>(std::lround(brow_lift_ * 3.0f));
+    for (int side = -1; side <= 1; side += 2) {
+        const int bx = (side < 0) ? left_cx : right_cx;
+        DrawLine(bx - 6 * side, brow_y + 2, bx, brow_y, true);
+        DrawLine(bx, brow_y, bx + 6 * side, brow_y + 2, true);
+    }
+
+    // ---- 眼睛分层绘制 ----
+    auto draw_eye = [&](int ecx) {
+        // 1) 巩膜：抗锯齿白色椭圆
+        FillEllipseAA(ecx, cy, irx, iry, true);
+        // 2) 虹膜：抖动灰阶圆（半黑半白点阵，1bpp 也能看出"灰"层次）
+        const int iris_r = static_cast<int>(std::lround(irx * 0.62f));
+        static const uint8_t kBayer[4][4] = {
+            { 0,  8,  2, 10}, {12,  4, 14,  6},
+            { 3, 11,  1,  9}, {15,  7, 13,  5},
+        };
+        for (int dy = -iris_r; dy <= iris_r; ++dy) {
+            for (int dx = -iris_r; dx <= iris_r; ++dx) {
+                if (dx * dx + dy * dy > iris_r * iris_r) continue;
+                // 中心 60% 区域保持亮（留给瞳孔），外圈做 50% 抖动灰
+                const int d2 = dx * dx + dy * dy;
+                const bool inner = d2 <= (iris_r * iris_r * 3) / 5;
+                if (!inner && kBayer[(cy + dy) & 3][(ecx + dx) & 3] >= 8) {
+                    SetPixel(ecx + dx, cy + dy, false);
+                }
+            }
         }
-        DrawCircle(cx, cy, r, true);
-        DrawCircle(cx, cy, r - 2, true);
-        const int pr = (mood == Mood::Alert) ? 3 : 4;
-        FillCircle(cx + look_x, cy + look_y, pr, true);
-        // 高光：瞳孔左上一点反白，让眼睛更有神
-        SetPixel(cx + look_x - 2, cy + look_y - 2, false);
+        DrawEllipseAA(ecx, cy, iris_r, iris_r, true);   // 虹膜外缘细线
+        // 3) 瞳孔：黑色实心（覆盖巩膜）
+        const int pr_base = (mood == Mood::Alert) ? 3 : (mood == Mood::Listening) ? 5 : 4;
+        const int pr = static_cast<int>(std::lround(pr_base * eye_scale));
+        for (int dy = -pr; dy <= pr; ++dy) {
+            const int dx = static_cast<int>(std::sqrt(static_cast<float>(pr * pr - dy * dy)));
+            for (int xx = -dx; xx <= dx; ++xx) {
+                SetPixel(ecx + look_x + xx, cy + look_y + dy, false);
+            }
+        }
+        // 4) 高光：左上小白点（视线移动时高光相对眼球固定，更像真实反光）
+        SetPixel(ecx + look_x - 2, cy + look_y - 2, true);
+        SetPixel(ecx + look_x - 3, cy + look_y - 2, true);
+        SetPixel(ecx + look_x - 2, cy + look_y - 3, true);
+        // 5) 眼睑：按 blink 曲线自上而下覆盖黑色，闭合时留一条弧线暗示睫毛
+        if (blink > 0.01f) {
+            const int lid = static_cast<int>(std::lround(blink * (iry + 2)));
+            FillRect(ecx - irx - 1, cy - iry - 1, 2 * irx + 2, lid, false);
+            if (blink > 0.6f) {
+                // 接近全闭：画一条水平"眼线"
+                FillRect(ecx - irx + 2, cy, 2 * irx - 4, 1, true);
+            }
+        }
     };
 
     draw_eye(left_cx);
     draw_eye(right_cx);
 
+    // ---- 状态附加装饰 ----
     if (mood == Mood::Listening) {
-        // 两侧声波弧线（提示正在拾音）
-        const int pulse = static_cast<int>((now_ms / 200) % 3);
+        // 两侧声波弧线（提示正在拾音），随时间呼吸
+        const int pulse = static_cast<int>((now_ms / 180) % 4);
         for (int i = 0; i < 3; ++i) {
             if (i > pulse) continue;
-            DrawLine(8 + i * 3, 24 + i * 2, 8 + i * 3, 38 - i * 2, true);
-            DrawLine(119 - i * 3, 24 + i * 2, 119 - i * 3, 38 - i * 2, true);
+            const int off = i * 3;
+            DrawLine(8 + off, 22 + i * 2, 8 + off, 40 - i * 2, true);
+            DrawLine(119 - off, 22 + i * 2, 119 - off, 40 - i * 2, true);
+        }
+    }
+    if (mood == Mood::Tracking) {
+        // 扫视方向提示点（左/右小箭头），跟随视线方向
+        const int dir = (gaze_x_ > 1.5f) ? 1 : (gaze_x_ < -1.5f) ? -1 : 0;
+        if (dir != 0) {
+            const int ax = (dir > 0) ? 118 : 10;
+            DrawLine(ax, 31, ax - 3 * dir, 28, true);
+            DrawLine(ax, 31, ax - 3 * dir, 34, true);
         }
     }
 }

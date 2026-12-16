@@ -96,6 +96,10 @@ private:
     void DrawCircle(int cx, int cy, int r, bool on = true);
     void FillCircle(int cx, int cy, int r, bool on = true);
     void DrawLine(int x0, int y0, int x1, int y1, bool on = true);
+    // 抗锯齿椭圆/圆（Bayer 4x4 抖动逼近灰阶，1bpp 屏也能做出柔和边缘）
+    void FillEllipseAA(int cx, int cy, int rx, int ry, bool on = true);
+    void DrawEllipseAA(int cx, int cy, int rx, int ry, bool on = true);
+    bool PixelAA(int x, int y, float coverage, bool on);
     // 5x7 ASCII 字体（支持 0-9 A-Z : . - % ! / 空格；小写自动转大写）
     void DrawChar(int x, int y, char c, bool on = true, int scale = 1);
     int  DrawText(int x, int y, const char* text, bool on = true, int scale = 1);
@@ -121,6 +125,14 @@ private:
     bool last_has_target_ = false;
     bool last_alert_ = false;
     std::string emotion_;
+
+    // ---- 表情动画平滑状态（跨帧插值，让眼睛/瞳孔运动更自然）----
+    float gaze_x_ = 0.0f;   // 当前瞳孔偏移 X（像素，平滑后）
+    float gaze_y_ = 0.0f;   // 当前瞳孔偏移 Y
+    float brow_lift_ = 0.0f;// 眉毛高度 0..1（平滑后）
+    int64_t next_blink_ms_ = 0;   // 下次眨眼时间（随机化，避免机械感）
+    int64_t blink_start_ms_ = 0;  // 本次眨眼起始时间
+    int blink_countdown_ = 0;     // 连续眨眼剩余次数（偶尔双眨）
 
     // ---- 屏幕设置（NVS: moss_disp）----
     int orientation_ = 0;        // 0 正常 / 1 180° / 2 左右镜像 / 3 上下镜像
