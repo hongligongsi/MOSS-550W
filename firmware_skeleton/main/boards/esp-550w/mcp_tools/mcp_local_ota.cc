@@ -13,7 +13,7 @@
 #include "mcp_server.h"
 #include "mcp_skyeye.h"
 #include "mcp_error.h"
-#include "mcp_logic.h"
+#include "../mcp_logic.h"
 #include "../mcp_log.h"
 #include "../config.h"   // 统一版本定义 FW_VERSION / ESP550W_HW_VERSION
 #include "../ota_logic.h"

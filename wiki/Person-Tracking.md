@@ -113,7 +113,35 @@ void SetAxisSign(int h, int v);   // 例如水平反向:SetAxisSign(-1, 1)
 - 依赖摄像头视野,人走出画面后靠出口缓冲区预测,超出后停止;
 - 默认不开机自启(`TRACK_DEFAULT_ENABLED=false`),避免意外占用资源。
 
-## 8. 文件清单
+## 8. 分区表要求（重要）
+
+启用人形追踪后，固件因加入 esp-dl 推理框架和行人检测模型，体积从约 2.7MB 增至约 4.6MB，
+**超过了通用 16MB 分区表的 app 分区（3.96MB）**。本项目提供了专用分区表：
+
+```text
+partitions/v2/16m_550w.csv（编译工程）
+firmware_skeleton/partitions/16m_550w.csv（骨架副本）
+```
+
+调整内容：OTA app 分区从 0x3f0000 扩到 0x5F0000（约 6.2MB），assets 分区从 8MB 缩到 4MB
+（`generated_assets.bin` 实际约 2.8MB，足够）。`sdkconfig` 需指向新表：
+
+```text
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/v2/16m_550w.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions/v2/16m_550w.csv"
+```
+
+`config.json` 的 `sdkconfig_append` 也已同步该配置。改分区表后必须重新烧录分区表：
+
+```bash
+idf.py -p COM3 erase_flash    # 首次或分区表变更时建议全擦
+idf.py -p COM3 flash monitor
+```
+
+> 烧录地址也变了：`xiaozhi.bin` 仍在 `0x20000`，但 `generated_assets.bin` 从 `0x800000`
+> 移到了 `0xc00000`（以 idf.py 打印的 flash 命令为准，不要手动写死旧地址）。
+
+## 9. 文件清单
 
 ```
 firmware_skeleton/main/boards/esp-550w/

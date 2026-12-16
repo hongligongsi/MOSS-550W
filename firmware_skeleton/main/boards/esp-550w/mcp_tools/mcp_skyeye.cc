@@ -4,13 +4,13 @@
 // 职责：注册 self.SkyEye.start/stop/get_status/get_ip 与 self.vision.track_person，
 //       调用 SkyEyeStreamServer 启停 MJPEG 服务，并联动天眼红灯 / 行人追踪。
 // 依据：反编译 FUN_42020610：推流成功 setRedBreathLevel(...,2)，失败/停止 (...,0)；MossStreamServer 提供视频流。
-// 依赖：mcp_server.h、mcp_error.h、mcp_logic.h、mcp_log.h、../action_guard.h、../skyeye_stream.h。
+// 依赖：mcp_server.h、mcp_error.h、../mcp_logic.h、mcp_log.h、../action_guard.h、../skyeye_stream.h。
 // 注意：MCP 与 Web 后台共享同一服务单例和摄像头指针；启动失败不能点亮红灯，也不能上报运行中。
 // ============================================================================
 #include "mcp_skyeye.h"
 #include "mcp_server.h"
 #include "mcp_error.h"
-#include "mcp_logic.h"
+#include "../mcp_logic.h"
 #include "../mcp_log.h"
 #include "../action_guard.h"
 #include "../skyeye_stream.h"

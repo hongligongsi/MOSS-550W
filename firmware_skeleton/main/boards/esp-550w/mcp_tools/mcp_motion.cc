@@ -5,14 +5,14 @@
 //       self.system.verifyUserPwd（敏感操作口令校验）、
 //       self.system.set_wake_word（唤醒词保存与运行时应用）。
 // 依据：反编译 FUN_42021094 与字符串 self.system.announce_time / verifyUserPwd。
-// 依赖：mcp_server.h、mcp_error.h、mcp_logic.h、mcp_log.h、../wake_word_config.h、nvs.h、mbedtls/md.h。
+// 依赖：mcp_server.h、mcp_error.h、../mcp_logic.h、mcp_log.h、../wake_word_config.h、nvs.h、mbedtls/md.h。
 // 注意：verifyUserPwd 使用 NVS SHA256 hash 校验与恒定时间比较，不存明文；
 //       默认口令 hash 在首次启动写入 NVS，建议用户通过 Web 后台修改。
 // ============================================================================
 #include "mcp_motion.h"
 #include "mcp_server.h"
 #include "mcp_error.h"
-#include "mcp_logic.h"
+#include "../mcp_logic.h"
 #include "../mcp_log.h"
 #include "../wake_word_config.h"
 #include <esp_log.h>

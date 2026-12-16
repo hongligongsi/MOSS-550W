@@ -1,0 +1,12 @@
+﻿# ESP32-S3 16MB Flash — MOSS 550W 专用分区表
+# 与通用 16m.csv 的区别：扩大 OTA app 分区以容纳本地 YOLO 行人检测
+# （esp-dl 推理框架 + pedestrian 435KB 模型，固件约 4.7MB），
+# 相应缩小 assets 分区（generated_assets.bin 实际约 2.8MB，4MB 足够）。
+# 布局校验：0x20000 + 0x5F0000*2 + 0x400000 = 0x1000000 = 16MB
+# Name,   Type, SubType, Offset,  Size,    Flags
+nvs,      data, nvs,     0x9000,  0x4000,
+otadata,  data, ota,     0xd000,  0x2000,
+phy_init, data, phy,     0xf000,  0x1000,
+ota_0,    app,  ota_0,   0x20000, 0x5F0000,
+ota_1,    app,  ota_1,   ,        0x5F0000,
+assets,   data, spiffs,  ,        0x400000,

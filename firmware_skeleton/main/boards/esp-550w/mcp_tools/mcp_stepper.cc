@@ -7,7 +7,7 @@
 //       delete_preset。
 // 依据：反编译 FUN_4201f5a8 与字符串："转速无效：必须为0-15RPM"、
 //       "水平旋转电机正忙，请稍后再试"、"已将当前位置设为复位基准点 (水平: ... , 垂直: ...)"。
-// 依赖：mcp_server.h、mcp_error.h、mcp_logic.h、mcp_log.h、../stepper_motor.h。
+// 依赖：mcp_server.h、mcp_error.h、../mcp_logic.h、mcp_log.h、../stepper_motor.h。
 // 注意：工具名前缀 self.motion. 必须与小智云端智能体配置一致，改名会导致云端调用失败；
 //       返回体统一用 [E_XXX] 错误码前缀，便于日志与自动化测试识别；
 //       旋转类工具异步立即返回"已启动"，实际转动由 esp_timer 在后台完成。
@@ -15,7 +15,7 @@
 #include "mcp_stepper.h"
 #include "mcp_server.h"
 #include "mcp_error.h"
-#include "mcp_logic.h"
+#include "../mcp_logic.h"
 #include "../mcp_log.h"
 #include "../stepper_motor.h"
 #include <esp_log.h>
