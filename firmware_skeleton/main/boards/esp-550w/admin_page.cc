@@ -270,6 +270,23 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   }
   .preview.hidden{display:none}
 
+  /* iOS 开关（垂直轴跟随等布尔项） */
+  .switch{
+    position:relative;display:inline-block;width:46px;height:28px;flex:none;margin:0;
+  }
+  .switch input{opacity:0;width:0;height:0;position:absolute}
+  .switch i{
+    position:absolute;inset:0;border-radius:14px;background:var(--fill-2);
+    transition:background .2s ease;cursor:pointer;
+  }
+  .switch i::before{
+    content:"";position:absolute;width:24px;height:24px;border-radius:50%;
+    left:2px;top:2px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.22);
+    transition:transform .2s cubic-bezier(.2,.8,.2,1);
+  }
+  .switch input:checked + i{background:var(--green)}
+  .switch input:checked + i::before{transform:translateX(18px)}
+
   /* ---- 追踪状态指示 ---- */
   .track-state{
     display:flex;align-items:center;gap:9px;padding:11px 13px;
@@ -391,17 +408,26 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
         <span class="pulse"></span>
         <span class="txt" id="trackStateTxt">未开启</span>
       </div>
-      <div class="hint" style="margin:8px 0 4px">本地检测行人，云台自动跟随。不联网，约 6fps。</div>
+      <div class="hint" style="margin:8px 0 4px">本地检测行人，闭环 PID 以电机实际角度为反馈驱动云台。不联网，约 6fps。</div>
       <div class="row">
         <button class="primary wide" id="trackStart">开启追踪</button>
         <button class="wide" id="trackStop">关闭追踪</button>
       </div>
-      <label for="trackKp">PID 比例 Kp <span id="trackKpVal">6.0</span></label>
-      <input type="range" id="trackKp" min="0" max="20" step="0.5" value="6">
+      <label for="trackKp">比例 Kp（1/s） <span id="trackKpVal">1.50</span></label>
+      <input type="range" id="trackKp" min="0.1" max="5" step="0.05" value="1.5">
+      <label for="trackKi">积分 Ki（1/s²） <span id="trackKiVal">0.15</span></label>
+      <input type="range" id="trackKi" min="0" max="1" step="0.01" value="0.15">
+      <label for="trackKd">微分 Kd（s） <span id="trackKdVal">0.12</span></label>
+      <input type="range" id="trackKd" min="0" max="1" step="0.01" value="0.12">
+      <div class="srow">
+        <span class="slabel">垂直轴跟随</span>
+        <label class="switch"><input type="checkbox" id="trackTilt" checked><i></i></label>
+      </div>
       <label for="trackThr">检测置信度 <span id="trackThrVal">0.55</span></label>
       <input type="range" id="trackThr" min="10" max="90" step="1" value="55">
       <div class="row"><button class="tinted wide" id="trackApply">应用参数</button></div>
       <div class="hint" id="trackTip">状态：读取中…</div>
+      <div class="hint" id="trackLoop">闭环：等待数据…</div>
     </section>
   </div>
 
@@ -736,18 +762,29 @@ $('wwReset').onclick=()=>{
 // ---- 人形追踪 ----
 async function loadTrack(){
   const t = await api('/api/track'); if(!t) return;
-  const kp = (t.kp_x10??60)/10;
-  $('trackKp').value = kp; $('trackKpVal').textContent = kp.toFixed(1);
-  const thr = t.threshold ? Math.round(t.threshold*100) : 55;
-  $('trackThr').value = thr; $('trackThrVal').textContent = t.threshold??0.55;
+  const kp = (t.kp_x100??150)/100;
+  $('trackKp').value = kp; $('trackKpVal').textContent = kp.toFixed(2);
+  const ki = (t.ki_x100??15)/100;
+  $('trackKi').value = ki; $('trackKiVal').textContent = ki.toFixed(2);
+  const kd = (t.kd_x100??12)/100;
+  $('trackKd').value = kd; $('trackKdVal').textContent = kd.toFixed(2);
+  $('trackTilt').checked = t.tilt_enabled !== false;
+  const thr = t.threshold_x100 ?? (t.threshold ? Math.round(t.threshold*100) : 55);
+  $('trackThr').value = thr; $('trackThrVal').textContent = (thr/100).toFixed(2);
   const live = !!t.running;
   $('trackState').classList.toggle('live',live);
   let state = '未开启';
   if(live) state = t.has_target ? ('锁定目标 #'+t.track_id) : '搜索中';
   $('trackStateTxt').textContent = state;
   $('trackTip').textContent = '实测 '+(t.fps??0)+'fps · 已处理 '+(t.frames??0)+' 帧';
+  const f = v => (v??0).toFixed(1);
+  $('trackLoop').textContent = '闭环 角度 H '+f(t.angle_h)+'° / V '+f(t.angle_v)
+    +'° · 误差 '+f(t.err_h)+'° / '+f(t.err_v)+'° · 速度 '+(t.rate_h??0).toFixed(0)
+    +'°/s'+(t.saturated?' · 限幅中':'');
 }
-$('trackKp').oninput=e=>$('trackKpVal').textContent=(+e.target.value).toFixed(1);
+$('trackKp').oninput=e=>$('trackKpVal').textContent=(+e.target.value).toFixed(2);
+$('trackKi').oninput=e=>$('trackKiVal').textContent=(+e.target.value).toFixed(2);
+$('trackKd').oninput=e=>$('trackKdVal').textContent=(+e.target.value).toFixed(2);
 $('trackThr').oninput=e=>$('trackThrVal').textContent=(+e.target.value/100).toFixed(2);
 $('trackStart').onclick=()=>{
   api('/api/track',{start:true})?.then(j=>{ if(j){ toast('追踪已开启'); loadTrack(); } });
@@ -756,8 +793,13 @@ $('trackStop').onclick=()=>{
   api('/api/track',{start:false})?.then(j=>{ if(j){ toast('追踪已关闭'); loadTrack(); } });
 };
 $('trackApply').onclick=()=>{
-  api('/api/track',{kp_x10:Math.round(+$('trackKp').value*10), threshold_x100:+$('trackThr').value})
-    ?.then(j=>{ if(j){ toast('参数已应用'); loadTrack(); } });
+  api('/api/track',{
+    kp_x100:Math.round(+$('trackKp').value*100),
+    ki_x100:Math.round(+$('trackKi').value*100),
+    kd_x100:Math.round(+$('trackKd').value*100),
+    threshold_x100:+$('trackThr').value,
+    tilt:$('trackTilt').checked?1:0
+  })?.then(j=>{ if(j){ toast('参数已应用'); loadTrack(); } });
 };
 
 // 启动时恢复上次保存的设备地址；无保存地址则按同源模式轮询

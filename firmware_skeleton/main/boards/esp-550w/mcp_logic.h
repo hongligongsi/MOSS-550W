@@ -26,6 +26,11 @@ constexpr int kTrackOff = 0;
 constexpr int kTrackOn = 1;
 constexpr int kMinKpX10 = 1;
 constexpr int kMaxKpX10 = 200;
+// 闭环 PID 增益采用 ×100 定点：Kp 0.10-5.00（1/s），Ki/Kd 0.00-5.00
+constexpr int kMinKpX100 = 10;
+constexpr int kMaxKpX100 = 500;
+constexpr int kMinGainX100 = 0;
+constexpr int kMaxGainX100 = 500;
 
 // 去除首尾 ASCII 空白（空格 / Tab / CR / LF）
 inline std::string Trim(const std::string& s) {
@@ -70,6 +75,14 @@ inline bool IsValidTrackAction(int action) {
 
 inline bool IsValidKpX10(int kp_x10) {
     return kp_x10 >= kMinKpX10 && kp_x10 <= kMaxKpX10;
+}
+
+inline bool IsValidKpX100(int kp_x100) {
+    return kp_x100 >= kMinKpX100 && kp_x100 <= kMaxKpX100;
+}
+
+inline bool IsValidGainX100(int gain_x100) {
+    return gain_x100 >= kMinGainX100 && gain_x100 <= kMaxGainX100;
 }
 
 // 二次确认词：允许前后空白，兼容语音/客户端多带的空格

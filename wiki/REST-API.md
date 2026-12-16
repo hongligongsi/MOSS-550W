@@ -336,30 +336,44 @@ curl -X POST http://moss-admin.local:8080/api/led \
   "missed": 0,
   "frames": 120,
   "fps": 6.4,
-  "kp_x10": 60,
-  "threshold": 0.55
+  "kp_x100": 150, "ki_x100": 15, "kd_x100": 12,
+  "kp_x10": 15, "deadzone_x100": 5, "threshold_x100": 55,
+  "angle_h": 3.2, "angle_v": -1.1,
+  "target_h": 4.8, "target_v": -1.1,
+  "err_h": 4.2, "err_v": 0.4,
+  "rate_h": 10.6, "rate_v": 0.0,
+  "saturated": false,
+  "tilt_enabled": true
 }
 ```
 
 - `running`：追踪任务是否运行；
 - `has_target` / `track_id`：是否锁定目标及其轨迹 ID；
 - `cx` / `cy`：目标中心（归一化 0~1）；
-- `fps`：实测帧率；`kp_x10`：PID 比例 ×10。
+- `fps`：实测帧率；`kp_x100`/`ki_x100`/`kd_x100`：闭环 PID 增益 ×100（`kp_x10` 仅作旧前端兼容保留）；
+- `deadzone_x100`：死区 ×100；`threshold_x100`：检测置信度 ×100；
+- `angle_h`/`angle_v`：云台当前角度（相对追踪起点，度）；`target_h`/`target_v`：闭环目标角度（度）；
+- `err_h`/`err_v`：视线角误差（度，正 = 目标偏右/偏下）；`rate_h`/`rate_v`：PID 角速度指令（度/秒）；
+- `saturated`：任一轴触发速度限幅或软限位；`tilt_enabled`：垂直轴跟随开关。
 
 ### POST /api/track
 
-开启/关闭追踪或调整参数：
+开启/关闭追踪或调整参数（只传需要改的字段即可，其余保持当前值）：
 
 ```json
 { "start": true }
 { "start": false }
-{ "kp_x10": 60, "ki_x10": 0, "kd_x10": 15, "deadzone_x100": 6, "threshold_x100": 55 }
+{ "kp_x100": 150, "ki_x100": 15, "kd_x100": 12, "deadzone_x100": 5 }
+{ "threshold_x100": 55, "tilt": 1 }
 ```
 
-- `start`：1/true 开启,0/false 关闭；
-- `kp_x10`/`ki_x10`/`kd_x10`：PID 参数 ×10；
-- `deadzone_x100`：死区 ×100；
-- `threshold_x100`：检测置信度 ×100。
+- `start`：1/true 开启，0/false 关闭；
+- `kp_x100`：比例增益 10~500（即 0.10~5.00 1/s，默认 150）；
+- `ki_x100`/`kd_x100`：积分/微分增益 0~500（默认 15 / 12）；
+- 旧字段 `kp_x10`/`ki_x10`/`kd_x10` 仍兼容（数值 ÷10）；
+- `deadzone_x100`：死区 ×100（0~30，默认 5 即 ±5% 画面）；
+- `threshold_x100`：检测置信度 ×100（5~95）；
+- `tilt`：1 开启垂直轴跟随，0 关闭。
 
 详见[人形追踪](Person-Tracking)。
 

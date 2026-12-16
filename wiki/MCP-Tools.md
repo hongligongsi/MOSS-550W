@@ -64,7 +64,7 @@ self.<模块>.<功能>
 | `self.SkyEye.stop` | 无 | 停止推流；有网页正在观看时返回 `[E_BUSY]` 提示先关闭页面 |
 | `self.SkyEye.get_status` | 无 | 查询运行状态与客户端数量（停止时返回普通文本，不算错误） |
 | `self.SkyEye.get_ip` | 无 | 获取推流地址；未运行时返回 `[E_NOT_RUNNING]` + 启动引导 |
-| `self.vision.track_person` | `action` 0/1，`kp_x10` 1-200 | 开启/关闭人形追踪或更新 PID 比例参数 |
+| `self.vision.track_person` | `action` 0/1，`kp_x100` 10-500，`ki_x100`/`kd_x100` 0-500，`tilt` 0/1 | 开启/关闭人形追踪；闭环 PID 增益与垂直轴跟随可调 |
 
 天眼启停带 300ms 防抖（`mcp_logic::Cooldown`），避免客户端或模型高频重复切换造成摄像头/端口抖动。
 
@@ -250,7 +250,7 @@ self.SkyEye.get_ip
 self.SkyEye.stop
 
 # 人形追踪
-self.vision.track_person {"action": 1, "kp_x10": 60}
+self.vision.track_person {"action": 1, "kp_x100": 150, "ki_x100": 15, "kd_x100": 12, "tilt": 1}
 self.vision.track_person {"action": 0}
 
 # 本地 OTA（必须二次确认）

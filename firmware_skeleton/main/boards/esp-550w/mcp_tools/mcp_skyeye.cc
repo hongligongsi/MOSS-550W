@@ -201,13 +201,19 @@ void RegisterSkyEyeTools() {
             return stream.GetAccessUrl() + "stream";
         });
 
-    // ---- 人形追踪：本地 YOLO 行人检测 + 卡尔曼跟踪 + PID 云台 ----
+    // ---- 人形追踪：本地 YOLO 行人检测 + 卡尔曼跟踪 + 闭环 PID 云台 ----
+    // 闭环链路：检测框 → 视线角误差 → 速度式 PID（角速度指令）→ 单帧角度增量
+    //           → 以电机实际角度为反馈的绝对目标角 → RotateToAngles。
     mcp.AddTool("self.vision.track_person",
-        "开启或关闭人形追踪。开启后摄像头本地检测行人并驱动云台自动跟随（约6fps，占用CPU，不联网）。"
-        "action=1开启，0关闭；可选kp_x10调PID比例（1-200，默认60即kp=6.0）",
+        "开启或关闭人形追踪。开启后摄像头本地检测行人并驱动云台闭环自动跟随（约6fps，占用CPU，不联网）。"
+        "action=1开启，0关闭；PID 增益可选：kp_x100（10-500，默认150即1.5/s）、"
+        "ki_x100（0-500，默认15）、kd_x100（0-500，默认12）；tilt=1/0 开关垂直轴跟随（默认1）",
         PropertyList({
             Property("action", kPropertyTypeInteger, 1, 0, 1),
-            Property("kp_x10", kPropertyTypeInteger, 60, 1, 200),
+            Property("kp_x100", kPropertyTypeInteger, 150, 10, 500),
+            Property("ki_x100", kPropertyTypeInteger, 15, 0, 500),
+            Property("kd_x100", kPropertyTypeInteger, 12, 0, 500),
+            Property("tilt", kPropertyTypeInteger, 1, 0, 1),
         }),
         [](const PropertyList& p) -> ToolResult {
             CHECK_RESTRICTED()
@@ -218,11 +224,16 @@ void RegisterSkyEyeTools() {
                     "action 参数无效：必须为 0（关闭）或 1（开启）",
                     "例如 action=1 开启追踪，action=0 关闭追踪");
             }
-            int kp = p["kp_x10"].value<int>();
-            if (!mcp_logic::IsValidKpX10(kp)) {
+            int kp_x100 = p["kp_x100"].value<int>();
+            int ki_x100 = p["ki_x100"].value<int>();
+            int kd_x100 = p["kd_x100"].value<int>();
+            int tilt = p["tilt"].value<int>();
+            if (!mcp_logic::IsValidKpX100(kp_x100) ||
+                !mcp_logic::IsValidGainX100(ki_x100) ||
+                !mcp_logic::IsValidGainX100(kd_x100)) {
                 return mcp_err::WithHint(mcp_err::kInvalidParam,
-                    "kp_x10 参数无效：必须为 1-200",
-                    "默认 60（kp=6.0），值越大跟随越快但越容易抖动");
+                    "PID 增益参数无效：kp_x100 需 10-500，ki_x100/kd_x100 需 0-500",
+                    "默认 kp_x100=150、ki_x100=15、kd_x100=12；值越大响应越快但更易过冲");
             }
             auto& track = PersonTrack::GetInstance();
             if (action == mcp_logic::kTrackOn) {
@@ -235,14 +246,19 @@ void RegisterSkyEyeTools() {
                         "追踪启动失败：摄像头不可用或检测器初始化失败",
                         "请确认摄像头已初始化、未被天眼独占，并稍后重试");
                 }
-                track.SetPidGains(kp / 10.0f, 0.0f, 1.5f, 0.06f);
+                // 保留后台设定的死区，只更新 PID 增益与垂直轴开关（任务每帧同步生效）
+                float dz = track.GetStatus().deadzone;
+                track.SetPidGains(kp_x100 / 100.0f, ki_x100 / 100.0f, kd_x100 / 100.0f, dz);
+                track.SetTiltEnabled(tilt != 0);
                 McpLogCall("self.vision.track_person",
                            std::string(already ? "update gains" : "start") +
-                           " kp_x10=" + std::to_string(kp), true,
+                           " kp=" + std::to_string(kp_x100) +
+                           " ki=" + std::to_string(ki_x100) +
+                           " kd=" + std::to_string(kd_x100), true,
                            static_cast<int>(McpUptimeMs() - t0));
                 return std::string(already
-                    ? "人形追踪已在运行，已更新 PID 参数"
-                    : "人形追踪已开启，云台将自动跟随画面中的行人");
+                    ? "人形追踪已在运行，已更新闭环 PID 参数"
+                    : "人形追踪已开启，云台将以闭环 PID 自动跟随画面中的行人");
             }
             if (!track.IsRunning()) {
                 McpLogCall("self.vision.track_person", "already stopped", true,

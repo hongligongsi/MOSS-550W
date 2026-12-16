@@ -468,9 +468,24 @@ esp_err_t HandleTrackGet(httpd_req_t* req) {
     cJSON_AddNumberToObject(root, "missed", st.missed);
     cJSON_AddNumberToObject(root, "frames", (double)st.frames);
     cJSON_AddNumberToObject(root, "fps", st.fps_x100 / 100.0);
-    // PID 参数用 ×100 的整数传出，前端再除以 100（cJSON 浮点也可，这里统一整数更稳）
+    // PID 参数：新字段 ×100（0.01 精度），保留 kp_x10 兼容旧前端
     cJSON_AddNumberToObject(root, "kp_x100", (int)(st.kp * 100));
     cJSON_AddNumberToObject(root, "ki_x100", (int)(st.ki * 100));
+    cJSON_AddNumberToObject(root, "kd_x100", (int)(st.kd * 100));
+    cJSON_AddNumberToObject(root, "kp_x10", (int)(st.kp * 10));
+    cJSON_AddNumberToObject(root, "deadzone_x100", (int)(st.deadzone * 100));
+    cJSON_AddNumberToObject(root, "threshold_x100", (int)(st.threshold * 100));
+    // 闭环遥测：实际角度 / 目标角度 / 视线角误差（度）/ 角速度指令（度/秒）
+    cJSON_AddNumberToObject(root, "angle_h", st.angle_h);
+    cJSON_AddNumberToObject(root, "angle_v", st.angle_v);
+    cJSON_AddNumberToObject(root, "target_h", st.target_h);
+    cJSON_AddNumberToObject(root, "target_v", st.target_v);
+    cJSON_AddNumberToObject(root, "err_h", st.err_h);
+    cJSON_AddNumberToObject(root, "err_v", st.err_v);
+    cJSON_AddNumberToObject(root, "rate_h", st.rate_h);
+    cJSON_AddNumberToObject(root, "rate_v", st.rate_v);
+    cJSON_AddBoolToObject(root, "saturated", st.saturated);
+    cJSON_AddBoolToObject(root, "tilt_enabled", st.tilt_enabled);
     cJSON_AddBoolToObject(root, "available", true);
     return SendJson(req, root);
 }
@@ -500,13 +515,44 @@ esp_err_t HandleTrackPost(httpd_req_t* req) {
         int t = GetJsonInt(body, "threshold_x100", 55);
         track.SetScoreThreshold(t / 100.0f);
     }
-    // 可选：PID 参数（×10，如 kp_x10=60 表示 6.0）
-    if (cJSON_HasObjectItem(body, "kp_x10") || cJSON_HasObjectItem(body, "deadzone_x100")) {
-        int kp = GetJsonInt(body, "kp_x10", 60);
-        int ki = GetJsonInt(body, "ki_x10", 0);
-        int kd = GetJsonInt(body, "kd_x10", 15);
-        int dz = GetJsonInt(body, "deadzone_x100", 6);
-        track.SetPidGains(kp / 10.0f, ki / 10.0f, kd / 10.0f, dz / 100.0f);
+
+    // 可选：闭环 PID 参数。以当前值为基线做局部更新（只传一个字段也能生效）。
+    // 新字段 ×100：kp_x100 / ki_x100 / kd_x100；兼容旧字段 kp_x10 / ki_x10 / kd_x10。
+    // deadzone_x100：死区百分比（5 表示 0.05 归一化误差）。
+    TrackStatus cur = track.GetStatus();
+    float kp = cur.kp, ki = cur.ki, kd = cur.kd, dz = cur.deadzone;
+    bool gains_changed = false;
+    if (cJSON_HasObjectItem(body, "kp_x100")) {
+        kp = GetJsonInt(body, "kp_x100", (int)(kp * 100)) / 100.0f; gains_changed = true;
+    } else if (cJSON_HasObjectItem(body, "kp_x10")) {
+        kp = GetJsonInt(body, "kp_x10", (int)(kp * 10)) / 10.0f; gains_changed = true;
+    }
+    if (cJSON_HasObjectItem(body, "ki_x100")) {
+        ki = GetJsonInt(body, "ki_x100", (int)(ki * 100)) / 100.0f; gains_changed = true;
+    } else if (cJSON_HasObjectItem(body, "ki_x10")) {
+        ki = GetJsonInt(body, "ki_x10", (int)(ki * 10)) / 10.0f; gains_changed = true;
+    }
+    if (cJSON_HasObjectItem(body, "kd_x100")) {
+        kd = GetJsonInt(body, "kd_x100", (int)(kd * 100)) / 100.0f; gains_changed = true;
+    } else if (cJSON_HasObjectItem(body, "kd_x10")) {
+        kd = GetJsonInt(body, "kd_x10", (int)(kd * 10)) / 10.0f; gains_changed = true;
+    }
+    if (cJSON_HasObjectItem(body, "deadzone_x100")) {
+        dz = GetJsonInt(body, "deadzone_x100", (int)(dz * 100)) / 100.0f; gains_changed = true;
+    }
+    // 参数合法性校验：Kp 0.10-5.00，Ki/Kd 0-5.00，死区 0-0.30
+    if (gains_changed) {
+        bool valid = kp >= 0.10f && kp <= 5.0f && ki >= 0.0f && ki <= 5.0f &&
+                     kd >= 0.0f && kd <= 5.0f && dz >= 0.0f && dz <= 0.30f;
+        if (!valid) {
+            cJSON_Delete(body);
+            return SendError(req, "track PID out of range (kp 0.1-5, ki/kd 0-5, deadzone 0-0.30)");
+        }
+        track.SetPidGains(kp, ki, kd, dz);
+    }
+    // 可选：垂直轴跟随开关（1 开 / 0 关）
+    if (cJSON_HasObjectItem(body, "tilt")) {
+        track.SetTiltEnabled(GetJsonInt(body, "tilt", 1) != 0);
     }
     cJSON_Delete(body);
 

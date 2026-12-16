@@ -116,8 +116,13 @@ def main() -> int:
     # 参数边界
     check('Property("action", kPropertyTypeInteger, 1, 0, 1)' in skyeye,
           "track_person action 边界应为 0..1")
-    check('Property("kp_x10", kPropertyTypeInteger, 60, 1, 200)' in skyeye,
-          "track_person kp_x10 边界应为 1..200")
+    check('Property("kp_x100", kPropertyTypeInteger, 150, 10, 500)' in skyeye,
+          "track_person kp_x100 边界应为 10..500")
+    check('Property("ki_x100", kPropertyTypeInteger, 15, 0, 500)' in skyeye
+          and 'Property("kd_x100", kPropertyTypeInteger, 12, 0, 500)' in skyeye,
+          "track_person ki/kd_x100 边界应为 0..500")
+    check("RotateToAngles(" in read(BOARD / "person_track.cc"),
+          "人形追踪应使用 RotateToAngles 闭环下发目标角")
     check("Property(\"threshold\", kPropertyTypeInteger" in motion and ", 1, 99)" in motion,
           "set_wake_word threshold 边界应为 1..99")
 

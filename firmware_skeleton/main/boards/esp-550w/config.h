@@ -146,14 +146,26 @@
 #define TRACK_MISS_MAX              5          // 连续丢失多少帧后删除轨迹（出口缓冲区）
 #define TRACK_KF_PROCESS_NOISE      0.08f      // 卡尔曼过程噪声（越大越相信观测，响应快）
 #define TRACK_KF_MEAS_NOISE         0.15f      // 卡尔曼测量噪声（越大越相信预测，更平滑）
-// ---- PID 云台控制参数 ----
-// 误差 = 目标框中心相对画面中心的归一化偏移（[-1,1]）；输出为单次转动角度（度）。
-#define TRACK_PID_KP                6.0f       // 比例：误差越大转得越多
-#define TRACK_PID_KI                0.0f       // 积分：默认关闭，避免步进电机累积过冲
-#define TRACK_PID_KD                1.5f       // 微分：抑制过冲与抖动
-#define TRACK_PID_DEADZONE          0.06f      // 死区：中心 ±6% 内不动作，防抖
-#define TRACK_PID_OUT_MAX           12.0f      // 单次输出角度上限（度），防止大跨度猛转
-#define TRACK_PID_I_MAX             6.0f       // 积分项限幅
+// ---- 闭环 PID 云台参数 ----
+// 误差：目标框中心相对画面中心的归一化偏移（[-0.5,0.5]）→ 乘视场角得"视线角误差(度)"。
+// 控制量：角速度指令（度/秒），再乘帧周期 dt 得单帧角度增量，叠加到电机反馈角度上。
+// 参数单位：Kp [1/s]、Ki [1/s²]、Kd [s]；默认值经整定：半屏误差≈32° → 约 48°/s。
+#define TRACK_CAM_FOV_H_DEG         65.0f      // OV2640 镜头水平视场（度）
+#define TRACK_CAM_FOV_V_DEG         49.0f      // 垂直视场（度，4:3 画幅）
+#define TRACK_PID_KP                1.50f      // 比例：每度视线误差对应的角速度
+#define TRACK_PID_KI                0.15f      // 积分：消除静态偏差（步进电机低速摩擦）
+#define TRACK_PID_KD                0.12f      // 微分：对误差变化率阻尼，抑制过冲
+#define TRACK_PID_DEADZONE          0.05f      // 死区：中心 ±5% 画面内不动作，防抖
+#define TRACK_PID_D_FILTER_TAU      0.08f      // 微分一阶低通时间常数（秒），抑制检测抖动
+#define TRACK_PID_RATE_MAX          90.0f      // 角速度指令上限（度/秒），防猛甩
+#define TRACK_PID_OUT_MAX           12.0f      // 单帧角度增量上限（度），防大跨度跳变
+#define TRACK_PID_MIN_STEP_DEG      0.25f      // 小于该增量的输出不驱动电机（1 拍≈0.088°）
+#define TRACK_PID_I_MAX             8.0f       // 积分限幅（度·秒），防积分饱和
+#define TRACK_PAN_LIMIT_DEG         120.0f     // 水平软限位：相对追踪起点的最大转角（±度）
+#define TRACK_TILT_LIMIT_DEG        45.0f      // 垂直软限位：相对追踪起点的最大转角（±度）
+#define TRACK_PAN_SIGN              1          // 水平电机正方向是否对应画面向右（1/-1）
+#define TRACK_TILT_SIGN             1          // 垂直电机正方向是否对应画面向下（1/-1）
+#define TRACK_TILT_ENABLED          true       // 是否启用垂直轴跟随（可在后台/MCP 切换）
 #define TRACK_FRAME_W              640        // 输入画面宽（VGA），用于中心归一化
 #define TRACK_FRAME_H              480        // 输入画面高（VGA）
 

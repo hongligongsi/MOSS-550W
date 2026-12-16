@@ -10,17 +10,26 @@
 摄像头抓 JPEG 帧
    ↓  person_detector.cc   —— 本地 YOLO 行人检测,输出人体框
    ↓  person_tracker.cc    —— 卡尔曼滤波 + 目标关联,稳定目标中心
-   ↓  gimbal_pid.cc        —— PID 把中心误差转成云台角度
-   ↓  person_track.cc      —— FreeRTOS 任务串起整条链路
-步进电机跟随
+   ↓  gimbal_pid.cc        —— 闭环 PID：视线角误差 → 角速度 → 绝对目标角
+   ↓  person_track.cc      —— 读取电机实际角度作反馈,下发 RotateToAngles
+步进电机跟随（角度回读进入下一帧反馈）
 ```
 
 | 模块 | 职责 | 核心算法 |
 |---|---|---|
 | `person_detector` | 人在哪 | esp-dl `PedestrianDetect`(pico_s8_v1_s3,int8),JPEG 解码 → 推理 → 阈值过滤 → 坐标归一化 |
 | `person_tracker` | 是不是同一个人 | 检测框中心最近邻关联 + 2D 恒定速度卡尔曼 + 出口缓冲区 |
-| `gimbal_pid` | 转多少度 | 带死区、积分限幅、微分阻尼的 PID,输出限幅 |
-| `person_track` | 调度 | 独立任务周期运行,状态上报后台 |
+| `gimbal_pid` | 转多少度 | 视线角误差 → 速度式 PID（死区/条件积分/微分低通/速度限幅/软限位/单帧步长限幅） |
+| `person_track` | 调度与反馈 | 独立任务周期运行；每帧读 `StepperMotor::GetAngles()` 反馈，忙时跳过下发，下一帧自动收敛 |
+
+### 1.1 闭环是怎么成立的
+
+1. **误差换算成物理角度**：`e_deg = (目标中心 - 0.5) × FOV`（水平 65°、垂直 49°）；
+2. **PID 输出角速度指令**（度/秒）：`u = Kp·e + Ki·∫e dt + Kd·d(e_norm)/dt`；
+3. **限幅与抗饱和**：速度限幅 ±90°/s；饱和时冻结积分（条件积分），防止目标出画后 windup；
+4. **单帧增量**：`Δθ = clamp(u·dt, ±12°)`，小于 0.25° 不驱动电机；
+5. **以实际角度为基准求目标**：`θ_target = clamp(θ_actual + Δθ, ±软限位)`，再调 `RotateToAngles()`；
+6. **反馈闭合**：`θ_actual` 来自步进电机累计角度（含手动转动/MCP 转动），丢步或上一帧未转完，下一帧都会按真实角度重算；目标丢失时 PID 复位、云台停在原地。
 
 ## 2. 为什么选本地方案
 
@@ -54,12 +63,15 @@ B 的好处:完全离线、隐私不出设备、响应够快(约 6fps)。代价:
 
 - 点「开启追踪」启动,状态栏显示"搜索中"或"锁定目标 #N";
 - 点「关闭追踪」停止;
-- 可调 `Kp`(PID 比例)和检测置信度阈值。
+- 可调 `Kp`/`Ki`/`Kd`、检测置信度阈值，并用开关切换**垂直轴跟随**；
+- 「闭环」一行实时显示：当前角度、视线角误差、角速度指令，饱和时提示"限幅中"。
 
 ### MCP 工具
 
 ```text
-self.vision.track_person   action=1 开启,0 关闭;可选 kp_x10
+self.vision.track_person   action=1 开启,0 关闭
+                           可选 kp_x100(10-500,默认150) ki_x100(0-500,默认15)
+                                kd_x100(0-500,默认12) tilt=1/0(默认1)
 ```
 
 ### REST API
@@ -82,14 +94,22 @@ curl -X POST http://<设备IP>:8080/api/track -H 'Content-Type: application/json
 - 误报(把物体当人)多 → 调大(0.65~0.75);
 - 漏检(认不出人)多 → 调小(0.45~0.55)。
 
-### PID 参数
+### 闭环 PID 参数（后台 / MCP 可运行时调整，任务每帧同步）
 
-| 参数 | 默认 | 作用 | 调整方向 |
+| 参数 | 默认 | 单位/含义 | 调整方向 |
 |---|---|---|---|
-| `TRACK_PID_KP` | 6.0 | 误差越大转得越多 | 追踪太慢→加大;过冲→减小 |
-| `TRACK_PID_KD` | 1.5 | 抑制过冲抖动 | 抖动→加大 |
-| `TRACK_PID_KI` | 0.0 | 消除稳态误差 | 默认关,步进电机一般不需要 |
-| `TRACK_PID_DEADZONE` | 0.06 | 中心 ±6% 内不动作 | 云台老是微调→加大 |
+| `TRACK_PID_KP` | 1.50 | 1/s，每度视线误差对应的角速度 | 追得慢→加大；来回摆→减小 |
+| `TRACK_PID_KI` | 0.15 | 1/s²，消除静态偏差（克服云台摩擦） | 有稳态偏差→略加；过冲→减小 |
+| `TRACK_PID_KD` | 0.12 | s，对误差变化率阻尼（先低通滤波） | 过冲/抖动→加大 |
+| `TRACK_PID_DEADZONE` | 0.05 | 归一化误差，中心 ±5% 画面不动作 | 云台老是微调→加大 |
+| `TRACK_PID_RATE_MAX` | 90 | 度/秒，角速度指令上限 | 防猛甩可减小 |
+| `TRACK_PID_OUT_MAX` | 12 | 度，单帧最大角度增量 | 防大跨度跳变 |
+| `TRACK_PID_MIN_STEP_DEG` | 0.25 | 度，小于此增量不打步进 | 抖动→加大 |
+| `TRACK_PAN_LIMIT_DEG` | 120 | 度，水平相对起点软限位 | 按机械结构改 |
+| `TRACK_TILT_LIMIT_DEG` | 45 | 度，垂直相对起点软限位 | 按机械结构改 |
+| `TRACK_CAM_FOV_H_DEG` / `V` | 65 / 49 | 镜头视场角（度） | 换镜头后实测修正 |
+| `TRACK_TILT_ENABLED` | true | 是否默认启用垂直轴跟随 | 后台/MCP 可切换 |
+| `TRACK_PAN_SIGN` / `TRACK_TILT_SIGN` | 1 / 1 | 电机正方向与画面方向的对应符号 | 转向相反时改 -1 |
 
 ### 跟踪参数
 
@@ -98,13 +118,14 @@ curl -X POST http://<设备IP>:8080/api/track -H 'Content-Type: application/json
 
 ## 6. 轴向与方向校准
 
-PID 输出的角度增量通过 `StepperMotor` 驱动。若真机上云台转向**相反**,在 `gimbal_pid.h` 里改轴向符号:
+闭环控制器每帧读取 `StepperMotor` 实际角度并下发绝对目标角。若真机上云台转向**相反**，改 `config.h` 的轴向符号（或调用 `GimbalPid::SetAxisSign(h, v)`）：
 
 ```cpp
-void SetAxisSign(int h, int v);   // 例如水平反向:SetAxisSign(-1, 1)
+#define TRACK_PAN_SIGN   1   // 水平：若目标偏右时云台反而向左转，改成 -1
+#define TRACK_TILT_SIGN  1   // 垂直：若目标偏下时云台反而向上转，改成 -1
 ```
 
-当前只驱动**水平轴**(云台主追踪轴)。要启用垂直轴跟随,在 `person_track.cc` 的 `TrackTask` 里增加对 `out.v_deg` 的电机调用。
+垂直轴跟随默认启用，可在 Web 后台开关或通过 MCP `tilt=0/1` 切换；两轴均带相对追踪起点的软限位（水平 ±120°、垂直 ±45°），不会绕线或撞结构。
 
 ## 7. 已知限制
 
