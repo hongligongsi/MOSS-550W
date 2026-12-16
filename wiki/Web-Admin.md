@@ -27,11 +27,30 @@ Windows、macOS、Linux 和手机浏览器通常都可以访问。
 跨域 POST 已由后端的 `OPTIONS /*` 预检路由支持（`Access-Control-Allow-Origin: *`），
 因此灯效/电机等控制按钮在预览页里也能正常工作。仅应在可信局域网使用。
 
-## 2. 为什么使用 8080
+## 2. 界面设计（Apple HIG）
+
+后台界面遵循 Apple Human Interface Guidelines，按 **Clarity / Deference / Depth** 三原则设计：
+
+- **系统语义色**：使用 Apple System Colors（label / secondaryLabel / separator / systemFill），
+  浅色与深色两套色值；默认跟随系统外观，也可用右上角按钮在「跟随系统 → 浅色 → 深色」间循环切换，
+  选择存 localStorage。
+- **排版层级**：顶部 Large Title（28px / 700），分组标题（Section Header），
+  统计值用 headline、说明用 footnote，层级清晰；数字用等宽数字（`tabular-nums`）。
+- **iOS 控件质感**：Segmented Control（选中项带阴影）、滑块（20px 圆形拇指）、
+  tinted / filled / danger 三种按钮样式、状态胶囊、带脉冲动画的追踪状态灯。
+- **信息架构**：按「概览 / 智能 / 控制 / 视觉与系统」四个分组组织卡片，
+  系统与版本用左右对齐的设置行（Settings Row），电量用渐变进度条。
+- **克制与可访问性**：无渐变堆砌与霓虹色，仅用语义色表达状态；
+  尊重 `prefers-reduced-motion`，减少动态效果；小屏单列、触摸目标 ≥ 36px。
+
+> 界面是纯静态 HTML + 内联 CSS/JS，由 `tools/gen_admin_page.py` 转成 C 数组编进固件。
+> 修改 `admin_page.html` 后必须重新运行生成脚本并编译，固件里的页面才会更新。
+
+## 3. 为什么使用 8080
 
 小智上游配网服务与原厂本地 OTA 使用 `:80`。为避免路由冲突，本后台使用独立端口。
 
-## 3. 页面功能
+## 4. 页面功能
 
 ### 设备状态
 

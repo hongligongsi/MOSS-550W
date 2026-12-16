@@ -100,8 +100,10 @@ TrackResult PersonTracker::Update(const std::vector<PersonBox>& boxes) {
     }
 
     // ---- 4) 限幅：预测值不应跑出画面 ----
-    if (cx_ < 0) cx_ = 0; if (cx_ > 1) cx_ = 1;
-    if (cy_ < 0) cy_ = 0; if (cy_ > 1) cy_ = 1;
+    if (cx_ < 0) { cx_ = 0; }
+    if (cx_ > 1) { cx_ = 1; }
+    if (cy_ < 0) { cy_ = 0; }
+    if (cy_ > 1) { cy_ = 1; }
 
     TrackResult out;
     out.cx = cx_;

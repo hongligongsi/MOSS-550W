@@ -87,10 +87,14 @@ int PersonDetector::Detect(const uint8_t* jpeg, size_t jpeg_len,
         b.x2 = r.box[2] * inv_w;
         b.y2 = r.box[3] * inv_h;
         // 裁剪到画面内，避免异常框污染跟踪
-        if (b.x1 < 0) b.x1 = 0; if (b.x1 > 1) b.x1 = 1;
-        if (b.y1 < 0) b.y1 = 0; if (b.y1 > 1) b.y1 = 1;
-        if (b.x2 < 0) b.x2 = 0; if (b.x2 > 1) b.x2 = 1;
-        if (b.y2 < 0) b.y2 = 0; if (b.y2 > 1) b.y2 = 1;
+        if (b.x1 < 0) { b.x1 = 0; }
+        if (b.x1 > 1) { b.x1 = 1; }
+        if (b.y1 < 0) { b.y1 = 0; }
+        if (b.y1 > 1) { b.y1 = 1; }
+        if (b.x2 < 0) { b.x2 = 0; }
+        if (b.x2 > 1) { b.x2 = 1; }
+        if (b.y2 < 0) { b.y2 = 0; }
+        if (b.y2 > 1) { b.y2 = 1; }
         b.score = r.score;
         boxes.push_back(b);
     }

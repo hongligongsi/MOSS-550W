@@ -25,7 +25,9 @@
 #include <esp_app_format.h>
 #include <esp_system.h>
 #include <esp_netif.h>
-#include <mbedtls/sha256.h>
+// IDF v6 将 mbedtls 的 sha256.h 移入 private 目录；改用通用的 md.h 接口
+// （与 mcp_syskey.cc 一致），跨 IDF 版本稳定。
+#include <mbedtls/md.h>
 // ESP-IDF v6 已移除独立 mdns 组件：默认关闭，用 IP 访问；定义 CONFIG_ESP_550W_HAS_LEGACY_MDNS=1 可启用
 #if defined(CONFIG_ESP_550W_HAS_LEGACY_MDNS)
 #include <mdns.h>
@@ -367,10 +369,13 @@ esp_err_t HandleUpload(httpd_req_t* req) {
     std::string expected_sha256;
     const bool verify_sha = GetHeaderValue(req, "X-Firmware-SHA256", expected_sha256) &&
                             expected_sha256.size() == 64;
-    mbedtls_sha256_context sha_ctx;
+    // 用通用 MD 接口做流式 SHA256（IDF v6 兼容）
+    mbedtls_md_context_t sha_ctx;
+    const mbedtls_md_info_t* sha_info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
     if (verify_sha) {
-        mbedtls_sha256_init(&sha_ctx);
-        mbedtls_sha256_starts(&sha_ctx, 0);
+        mbedtls_md_init(&sha_ctx);
+        mbedtls_md_setup(&sha_ctx, sha_info, 0);
+        mbedtls_md_starts(&sha_ctx);
     }
 
     ESP_LOGI(TAG, "OTA upload start: %d bytes, image '%s' v%s (%s %s) -> %s",
@@ -389,7 +394,7 @@ esp_err_t HandleUpload(httpd_req_t* req) {
         ESP_LOGE(TAG, "esp_ota_begin failed: 0x%x", rc);
         g_ctx.ota_active = false;
         g_ctx.ota_handle = 0;
-        if (verify_sha) mbedtls_sha256_free(&sha_ctx);
+        if (verify_sha) mbedtls_md_free(&sha_ctx);
         return fail("500 Internal Server Error", "ota begin failed");
     }
 
@@ -397,7 +402,7 @@ esp_err_t HandleUpload(httpd_req_t* req) {
     size_t remaining = static_cast<size_t>(content_len);
     auto write_chunk = [&](const uint8_t* data, size_t len) -> bool {
         if (esp_ota_write(g_ctx.ota_handle, data, len) != ESP_OK) return false;
-        if (verify_sha) mbedtls_sha256_update(&sha_ctx, data, len);
+        if (verify_sha) mbedtls_md_update(&sha_ctx, data, len);
         remaining -= len;
         g_ctx.ota_written += len;
         return true;
@@ -427,7 +432,7 @@ esp_err_t HandleUpload(httpd_req_t* req) {
         esp_ota_abort(g_ctx.ota_handle);
         g_ctx.ota_handle = 0;
         g_ctx.ota_active = false;
-        if (verify_sha) mbedtls_sha256_free(&sha_ctx);
+        if (verify_sha) mbedtls_md_free(&sha_ctx);
         return fail("500 Internal Server Error", "ota write failed or connection lost");
     }
 
@@ -435,8 +440,8 @@ esp_err_t HandleUpload(httpd_req_t* req) {
     std::string computed_sha;
     if (verify_sha) {
         uint8_t digest[32];
-        mbedtls_sha256_finish(&sha_ctx, digest);
-        mbedtls_sha256_free(&sha_ctx);
+        mbedtls_md_finish(&sha_ctx, digest);
+        mbedtls_md_free(&sha_ctx);
         char hex[65];
         for (int i = 0; i < 32; ++i) snprintf(hex + i * 2, 3, "%02x", digest[i]);
         computed_sha.assign(hex, 64);
