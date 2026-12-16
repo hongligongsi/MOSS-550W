@@ -168,8 +168,9 @@
     <section class="card">
       <h2>💡 灯效控制</h2>
       <div class="row" id="effectBtns">
+        <button data-e="auto" class="on">自动</button>
         <button data-e="off">关闭</button>
-        <button data-e="solid" class="on">常亮</button>
+        <button data-e="solid">常亮</button>
         <button data-e="blink">闪烁</button>
         <button data-e="breath">呼吸</button>
         <button data-e="rainbow">彩虹</button>
@@ -179,6 +180,8 @@
       </div>
       <label>颜色</label>
       <input type="color" id="ledColor" value="#00ffff">
+      <label>亮度 <span id="ledBrightVal">100%</span></label>
+      <input type="range" id="ledBright" min="0" max="100" step="1" value="100">
       <label>周期 / 脉冲时长 <span id="periodVal">1000 ms</span></label>
       <input type="range" id="ledPeriod" min="100" max="3000" step="100" value="1000">
       <label>天眼红灯等级 <span id="redVal">0</span></label>
@@ -187,7 +190,7 @@
         <button data-r="1">1 呼吸</button>
         <button data-r="2">2 常亮</button>
       </div>
-      <div class="tip">红灯由天眼联动；启动推流自动=2，停止后=0（1 秒渐灭）。</div>
+      <div class="tip">「自动」跟随设备状态灯效；手动灯效与天眼红灯优先于自动。红灯由天眼联动：启动推流自动=2，停止后=0（1 秒渐灭）。</div>
     </section>
 
     <!-- 电机控制 -->
@@ -244,7 +247,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-let effect='solid', axis='h', dir=1, red=0;
+let effect='auto', axis='h', dir=1, red=0, ledTouched=0;
 
 // ---- 设备地址（数据源）配置 ----
 // apiBase 为空字符串表示同源：页面由设备自己托管（http://<设备IP>:8080）时，
@@ -372,17 +375,39 @@ async function poll(){
     $('openStreamBtn').onclick=()=>window.open(viewerUrl,'_blank','noopener');
     $('snapshotBtn').onclick=()=>window.open(snapshotUrl,'_blank','noopener');
   }
-  red=s.led?.red_breath_level??0; setSeg('redBtns','data-r',red); $('redVal').textContent=red;
+  const l=s.led||{};
+  red=l.red_breath_level??0; setSeg('redBtns','data-r',red); $('redVal').textContent=red;
+  const le=l.effect||'auto';
+  if(['auto','off','solid','blink','breath','rainbow','chase','knightrider','pulse'].includes(le)){
+    effect=le; setSeg('effectBtns','data-e',effect);
+  }
+  // 用户刚操作过灯效控件时，短时间内不让轮询回写滑块值，避免"拖不动"
+  if(Date.now()-ledTouched>4000){
+    if(l.color) $('ledColor').value=l.color;
+    if(l.period_ms){ const pv=Math.min(3000,Math.max(100,+l.period_ms)); $('ledPeriod').value=pv; $('periodVal').textContent=pv+' ms'; }
+    if(typeof l.brightness==='number'){ const bp=Math.round(l.brightness*100/255); $('ledBright').value=bp; $('ledBrightVal').textContent=bp+'%'; }
+  }
 }
 
+function applyLedEffect(){
+  if(effect==='off'||effect==='auto') return;
+  api('/api/led',{effect,color:$('ledColor').value,period:+$('ledPeriod').value});
+}
 $('effectBtns').onclick=e=>{
   const b=e.target.closest('button'); if(!b)return;
-  effect=b.dataset.e; setSeg('effectBtns','data-e',effect);
+  effect=b.dataset.e; ledTouched=Date.now(); setSeg('effectBtns','data-e',effect);
   const color=$('ledColor').value, period=+$('ledPeriod').value;
-  api('/api/led',{effect,color,period})?.then(j=>j&&toast('灯效已切换'));
+  api('/api/led',{effect,color,period})?.then(j=>j&&toast(effect==='auto'?'已恢复自动灯效':'灯效已切换'));
 };
-$('ledPeriod').oninput=e=>$('periodVal').textContent=e.target.value+' ms';
-$('ledColor').onchange=()=>{ if(effect!=='off') api('/api/led',{effect,color:$('ledColor').value,period:+$('ledPeriod').value}); };
+$('ledPeriod').oninput=e=>{ ledTouched=Date.now(); $('periodVal').textContent=e.target.value+' ms'; };
+$('ledPeriod').onchange=()=>applyLedEffect();
+$('ledColor').onchange=()=>{ ledTouched=Date.now(); applyLedEffect(); };
+$('ledBright').oninput=e=>{ ledTouched=Date.now(); $('ledBrightVal').textContent=e.target.value+'%'; };
+$('ledBright').onchange=()=>{
+  ledTouched=Date.now();
+  const b=Math.round(+$('ledBright').value*2.55);
+  api('/api/led',{brightness:b})?.then(j=>j&&toast('亮度已调整'));
+};
 $('redBtns').onclick=e=>{
   const b=e.target.closest('button'); if(!b)return;
   red=+b.dataset.r; setSeg('redBtns','data-r',red); $('redVal').textContent=red;

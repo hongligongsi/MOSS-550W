@@ -338,8 +338,27 @@ esp_err_t HandleStatus(httpd_req_t* req) {
     cJSON_AddNumberToObject(motor, "rpm", StepperMotor::GetInstance().GetSpeed());
     cJSON_AddItemToObject(root, "motor", motor);
 
+    auto& led_strip = MossLedStrip::GetInstance();
     cJSON* led = cJSON_CreateObject();
-    cJSON_AddNumberToObject(led, "red_breath_level", MossLedStrip::GetInstance().GetRedBreathLevel());
+    const int red_level = led_strip.GetRedBreathLevel();
+    cJSON_AddNumberToObject(led, "red_breath_level", red_level);
+    cJSON_AddNumberToObject(led, "brightness", led_strip.GetBrightness());
+    const char* led_effect = "auto";
+    if (red_level == 2) {
+        led_effect = "red_solid";
+    } else if (red_level == 1) {
+        led_effect = "red_breath";
+    } else if (led_strip.IsOverlay()) {
+        led_effect = led_strip.IsPersistent()
+                         ? MossLedStrip::EffectName(led_strip.GetEffect())
+                         : "pulse";
+    }
+    cJSON_AddStringToObject(led, "effect", led_effect);
+    cJSON_AddBoolToObject(led, "overlay", led_strip.IsOverlay());
+    char led_color[8];
+    snprintf(led_color, sizeof(led_color), "#%06x", static_cast<unsigned>(led_strip.GetEffectColor() & 0xFFFFFF));
+    cJSON_AddStringToObject(led, "color", led_color);
+    cJSON_AddNumberToObject(led, "period_ms", led_strip.GetEffectPeriodMs());
     cJSON_AddItemToObject(root, "led", led);
 
     cJSON_AddBoolToObject(root, "skyeye", IsSkyEyeRunning());
@@ -504,10 +523,12 @@ esp_err_t HandleTrackPost(httpd_req_t* req) {
 // ============================================================================
 // ---------------------------------------------------------------------------
 // POST /api/led —— 灯效控制
-// body: { effect, color, period }
-//   effect  off / solid / blink / breath / rainbow / chase / knightrider / pulse
-//   color   "#RRGGBB" 或十进制整数，默认 0x00FFFF（青）
-//   period  周期毫秒，默认 1000
+// body: { effect?, color?, period|period_ms?, brightness? }
+//   effect      off / solid / blink / breath / rainbow / chase / knightrider / pulse / auto
+//               auto = 清除手动覆盖，恢复设备状态灯效（天眼红灯仍优先）
+//   color       "#RRGGBB" 或十进制整数，默认 0x00FFFF（青）
+//   period/period_ms  周期毫秒，默认 1000（钳位 50~10000，兼容文档旧字段 period_ms）
+//   brightness  可选全局亮度 0~255；仅传 brightness 时不改变当前效果
 // pulse 走一次性 Pulse()，其余走 PlayEffect(..., persistent=true) 常驻瞬态层。
 // 注意：天眼红灯覆盖层优先级更高，灯效命令可能被红灯遮住，属原厂设计。
 // ---------------------------------------------------------------------------
@@ -516,27 +537,74 @@ esp_err_t HandleLed(httpd_req_t* req) {
     cJSON* body = ReadJsonBody(req);
     if (body == nullptr) return SendError(req, "invalid JSON");
 
-    const char* effect = GetJsonString(body, "effect", "solid");
-    uint32_t color = ParseColor(body, "color", 0x00FFFF);
-    uint16_t period = static_cast<uint16_t>(GetJsonInt(body, "period", 1000));
+    auto& strip = MossLedStrip::GetInstance();
+    const std::string ip = GetPeerIp(req);
 
-    MossLedEffect e = MossLedEffect::Solid;
-    if      (std::strcmp(effect, "off") == 0)        e = MossLedEffect::Off;
-    else if (std::strcmp(effect, "blink") == 0)      e = MossLedEffect::Blink;
-    else if (std::strcmp(effect, "breath") == 0)     e = MossLedEffect::Breath;
-    else if (std::strcmp(effect, "rainbow") == 0)    e = MossLedEffect::Rainbow;
-    else if (std::strcmp(effect, "chase") == 0)      e = MossLedEffect::Chase;
-    else if (std::strcmp(effect, "knightrider") == 0) e = MossLedEffect::KnightRider;
-    else if (std::strcmp(effect, "pulse") == 0) {
-        MossLedStrip::GetInstance().Pulse(color, period);
+    // 可选：仅调整亮度（请求体不含 effect 字段）
+    cJSON* eff_item = cJSON_GetObjectItemCaseSensitive(body, "effect");
+    cJSON* br_item = cJSON_GetObjectItemCaseSensitive(body, "brightness");
+    if (eff_item == nullptr) {
+        if (!cJSON_IsNumber(br_item)) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "effect or brightness required");
+        }
+        int b = br_item->valueint;
+        if (b < 0) b = 0;
+        if (b > 255) b = 255;
+        strip.SetBrightness(static_cast<uint8_t>(b));
         cJSON_Delete(body);
+        AdminAuth::GetInstance().Log(ip, "led", std::string("brightness=") + std::to_string(b), true);
+        return SendJson(req, MakeOk("brightness applied"));
+    }
+    if (!cJSON_IsString(eff_item) || eff_item->valuestring == nullptr) {
+        cJSON_Delete(body);
+        return SendStatusError(req, "400 Bad Request", "effect must be a string");
+    }
+    const char* effect = eff_item->valuestring;
+
+    if (cJSON_IsNumber(br_item)) {
+        int b = br_item->valueint;
+        if (b < 0) b = 0;
+        if (b > 255) b = 255;
+        strip.SetBrightness(static_cast<uint8_t>(b));
+    }
+
+    int period_val = GetJsonInt(body, "period", GetJsonInt(body, "period_ms", 1000));
+    if (period_val < 50) period_val = 50;
+    if (period_val > 10000) period_val = 10000;
+    uint16_t period = static_cast<uint16_t>(period_val);
+    uint32_t color = ParseColor(body, "color", 0x00FFFF);
+
+    if (std::strcmp(effect, "auto") == 0) {
+        strip.ClearOverlay();
+        cJSON_Delete(body);
+        AdminAuth::GetInstance().Log(ip, "led", "effect=auto", true);
+        return SendJson(req, MakeOk("auto led effect restored"));
+    }
+    if (std::strcmp(effect, "pulse") == 0) {
+        strip.Pulse(color, period);
+        cJSON_Delete(body);
+        AdminAuth::GetInstance().Log(ip, "led", "effect=pulse", true);
         return SendJson(req, MakeOk("pulse played"));
     }
 
-    MossLedStrip::GetInstance().PlayEffect(e, color, period, true);
+    MossLedEffect e = MossLedEffect::Solid;
+    if      (std::strcmp(effect, "off") == 0)         e = MossLedEffect::Off;
+    else if (std::strcmp(effect, "solid") == 0)       e = MossLedEffect::Solid;
+    else if (std::strcmp(effect, "blink") == 0)       e = MossLedEffect::Blink;
+    else if (std::strcmp(effect, "breath") == 0)      e = MossLedEffect::Breath;
+    else if (std::strcmp(effect, "rainbow") == 0)     e = MossLedEffect::Rainbow;
+    else if (std::strcmp(effect, "chase") == 0)       e = MossLedEffect::Chase;
+    else if (std::strcmp(effect, "knightrider") == 0) e = MossLedEffect::KnightRider;
+    else {
+        cJSON_Delete(body);
+        return SendStatusError(req, "400 Bad Request",
+                               "invalid effect (off/solid/blink/breath/rainbow/chase/knightrider/pulse/auto)");
+    }
+
+    strip.PlayEffect(e, color, period, true);
     cJSON_Delete(body);
-    AdminAuth::GetInstance().Log(GetPeerIp(req), "led",
-                                 std::string("effect=") + effect, true);
+    AdminAuth::GetInstance().Log(ip, "led", std::string("effect=") + effect, true);
     return SendJson(req, MakeOk("led effect applied"));
 }
 
@@ -778,6 +846,8 @@ esp_err_t HandleConfigExport(httpd_req_t* req) {
     cJSON* led = cJSON_CreateObject();
     cJSON_AddNumberToObject(led, "red_breath_level",
                             MossLedStrip::GetInstance().GetRedBreathLevel());
+    cJSON_AddNumberToObject(led, "brightness",
+                            MossLedStrip::GetInstance().GetBrightness());
     cJSON_AddItemToObject(root, "led", led);
 
     cJSON* sec = cJSON_CreateObject();
@@ -840,10 +910,17 @@ esp_err_t HandleConfigImport(httpd_req_t* req) {
     }
 
     cJSON* led = cJSON_GetObjectItemCaseSensitive(body, "led");
-    if (cJSON_IsObject(led) &&
-        cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(led, "red_breath_level"))) {
-        int level = GetJsonInt(led, "red_breath_level", 0);
-        if (level >= 0 && level <= 2) MossLedStrip::GetInstance().SetRedBreathLevel(level);
+    if (cJSON_IsObject(led)) {
+        if (cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(led, "red_breath_level"))) {
+            int level = GetJsonInt(led, "red_breath_level", 0);
+            if (level >= 0 && level <= 2) MossLedStrip::GetInstance().SetRedBreathLevel(level);
+        }
+        if (cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(led, "brightness"))) {
+            int b = GetJsonInt(led, "brightness", 255);
+            if (b < 0) b = 0;
+            if (b > 255) b = 255;
+            MossLedStrip::GetInstance().SetBrightness(static_cast<uint8_t>(b));
+        }
     }
 
     cJSON* sec = cJSON_GetObjectItemCaseSensitive(body, "security");

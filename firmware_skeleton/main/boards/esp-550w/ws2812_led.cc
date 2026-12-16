@@ -344,16 +344,71 @@ void MossLedStrip::Pulse(uint32_t color, uint16_t duration_ms) {
     SetEffectLocked(e);
 }
 
-// 清除覆盖层并立刻回到设备状态灯效（天眼停止后由渐灭结束路径间接调用）。
+// 清除手动覆盖层并恢复设备状态灯效。
+// 若天眼红灯仍在生效（red_level_ 为 1/2），保持红灯覆盖，避免关闭摄像头隐私提示。
 void MossLedStrip::ClearOverlay() {
     std::lock_guard<std::mutex> lock(mutex_);
-    red_level_ = 0;
-    ApplyDeviceStateLocked();
+    if (!initialized_) {
+        return;
+    }
+    if (red_level_ == 1) {
+        Effect e{MossLedEffect::Breath, COL_RED, 1000, 100, true, true};
+        SetEffectLocked(e);
+    } else if (red_level_ == 2) {
+        Effect e{MossLedEffect::Solid, COL_RED, 0, 255, true, true};
+        SetEffectLocked(e);
+    } else {
+        red_level_ = 0;
+        ApplyDeviceStateLocked();
+    }
 }
 
 void MossLedStrip::SetBrightness(uint8_t brightness) {
     std::lock_guard<std::mutex> lock(mutex_);
     brightness_ = brightness;
+}
+
+uint8_t MossLedStrip::GetBrightness() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return brightness_;
+}
+
+MossLedEffect MossLedStrip::GetEffect() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return current_.type;
+}
+
+uint32_t MossLedStrip::GetEffectColor() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return current_.color;
+}
+
+uint16_t MossLedStrip::GetEffectPeriodMs() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return current_.period_ms;
+}
+
+bool MossLedStrip::IsOverlay() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return current_.overlay;
+}
+
+bool MossLedStrip::IsPersistent() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return current_.persistent;
+}
+
+const char* MossLedStrip::EffectName(MossLedEffect type) {
+    switch (type) {
+        case MossLedEffect::Off:         return "off";
+        case MossLedEffect::Solid:       return "solid";
+        case MossLedEffect::Blink:       return "blink";
+        case MossLedEffect::Breath:      return "breath";
+        case MossLedEffect::Rainbow:     return "rainbow";
+        case MossLedEffect::Chase:       return "chase";
+        case MossLedEffect::KnightRider: return "knightrider";
+        default:                         return "unknown";
+    }
 }
 
 // 切换当前效果并重置帧计时器；只改内存状态，实际刷灯在下一个 50Hz 帧完成。
@@ -481,7 +536,8 @@ void MossLedStrip::RenderFrame() {
                 break;
             }
             case MossLedEffect::Chase: {
-                int head = static_cast<int>(elapsed_ms_ * main_count_ / period) % main_count_;
+                const int n = std::max(main_count_, 1);
+                int head = static_cast<int>(elapsed_ms_ * n / period) % n;
                 uint32_t lit = ScaleColor(current_.color, current_.brightness);
                 uint32_t tail = ScaleColor(current_.color, 8);   // 提到循环外，避免逐颗重复计算
                 for (int i = 0; i < main_count_; ++i) {
@@ -490,9 +546,12 @@ void MossLedStrip::RenderFrame() {
                 break;
             }
             case MossLedEffect::KnightRider: {
+                const int n = std::max(main_count_, 1);
                 int pos = (phase < period / 2)
-                              ? static_cast<int>(phase * 2 * main_count_ / period)
-                              : static_cast<int>((period - phase) * 2 * main_count_ / period);
+                              ? static_cast<int>(phase * 2 * n / period)
+                              : static_cast<int>((period - phase) * 2 * n / period);
+                if (pos >= n) pos = n - 1;
+                if (pos < 0) pos = 0;
                 uint32_t lit = ScaleColor(current_.color, current_.brightness);
                 for (int i = 0; i < main_count_; ++i) {
                     int d = std::abs(i - pos);

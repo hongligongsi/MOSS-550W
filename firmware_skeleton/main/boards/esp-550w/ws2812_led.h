@@ -96,8 +96,17 @@ public:
     // 清除覆盖层，立即恢复设备状态灯效
     void ClearOverlay();
 
-    // 全局亮度 0~255（默认 64）；会影响所有效果
+    // 全局亮度 0~255（默认 255）；会影响所有效果
     void SetBrightness(uint8_t brightness);
+    uint8_t GetBrightness() const;
+
+    // ---- 状态查询（供 /api/status、配置导出使用）----
+    MossLedEffect GetEffect() const;
+    uint32_t GetEffectColor() const;
+    uint16_t GetEffectPeriodMs() const;
+    bool IsOverlay() const;
+    bool IsPersistent() const;
+    static const char* EffectName(MossLedEffect type);
 
 private:
     MossLedStrip() = default;

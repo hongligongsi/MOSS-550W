@@ -50,6 +50,11 @@
 | `Chase` | 跑马灯 |
 | `KnightRider` | 来回扫描 |
 
+覆盖层可通过 `PlayEffect()` 常驻，也可通过 `Pulse()` 一次性播放；`ClearOverlay()` 恢复设备状态灯效
+（若天眼红灯仍在 1/2 档则保持红灯隐私提示）。`SetBrightness()` 提供 0~255 全局亮度缩放，
+当前效果、颜色、周期、亮度等状态通过 `GetEffect()` / `GetEffectColor()` / `GetEffectPeriodMs()` /
+`GetBrightness()` 读取，并由 `GET /api/status` 的 `led` 字段暴露给 Web 后台。
+
 ## 4. 帧循环
 
 驱动使用 50Hz `esp_timer` 计算动画帧：

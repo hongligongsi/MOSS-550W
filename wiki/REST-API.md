@@ -44,7 +44,14 @@ Web 管理后台监听 `:8080`，所有控制接口使用 POST 和 JSON。
   "skyeye": false,
   "skyeye_clients": 0,
   "skyeye_url": "http://192.168.1.100/stream",
-  "red_level": 0
+  "led": {
+    "red_breath_level": 0,
+    "brightness": 255,
+    "effect": "auto",
+    "overlay": false,
+    "color": "#00ffff",
+    "period_ms": 2400
+  }
 }
 ```
 
@@ -86,19 +93,28 @@ Web 管理后台监听 `:8080`，所有控制接口使用 POST 和 JSON。
 
 ## POST /api/led
 
-切换灯效：
+切换灯效或调整亮度：
 
 ```json
 {
   "effect": "breath",
   "color": "#00ffff",
-  "period_ms": 2000
+  "period_ms": 2000,
+  "brightness": 204
 }
 ```
+
+| 字段 | 说明 |
+|---|---|
+| `effect` | 灯效名，见下表；`auto` 恢复设备状态灯效（天眼红灯仍优先） |
+| `color` | `#RRGGBB` 或十进制整数，默认 `#00ffff` |
+| `period` / `period_ms` | 周期毫秒，两者都接受，默认 1000，钳位 50~10000 |
+| `brightness` | 可选全局亮度 0~255；仅传 `brightness` 时只调整亮度，不切换当前效果 |
 
 效果可选：
 
 ```text
+auto         恢复设备状态灯效（清除手动覆盖，天眼红灯仍优先）
 off
 solid
 blink
@@ -106,8 +122,11 @@ breath
 rainbow
 chase
 knightrider
-pulse
+pulse        一次性脉冲（播放后自动回到设备状态灯效）
 ```
+
+非法 `effect` 返回 `400`；`auto`、`pulse` 和手动灯效都会写入操作日志。
+`GET /api/status` 的 `led` 对象会返回当前 `effect`、`color`、`period_ms`、`brightness`、`overlay` 与 `red_breath_level`。
 
 ## POST /api/led/red
 
@@ -283,7 +302,7 @@ curl -X POST http://moss-admin.local:8080/api/led \
   "wakeword": { "pinyin": "xiaoaitongxue", "display": "小爱同学", "threshold": 60 },
   "camera":   { "resolution": "vga", "fps": 10, "quality": 16 },
   "motor":    { "rpm": 5 },
-  "led":      { "red_breath_level": 0 },
+  "led":      { "red_breath_level": 0, "brightness": 255 },
   "security": { "read_only": false, "lan_only": true },
   "ota":      { "channel": "esp-550w-local", "board": "esp-550w" }
 }
