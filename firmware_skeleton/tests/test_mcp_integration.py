@@ -123,6 +123,13 @@ def main() -> int:
           "track_person ki/kd_x100 边界应为 0..500")
     check("RotateToAngles(" in read(BOARD / "person_track.cc"),
           "人形追踪应使用 RotateToAngles 闭环下发目标角")
+    # 开机 0 度 + 唤醒姿态
+    stepper_src = read(BOARD / "stepper_motor.cc")
+    board_src = read(BOARD / "esp_550w_board.cc")
+    check("RotateToWakeAngle" in stepper_src and "RotateToWakeAngle()" in board_src,
+          "唤醒时应调用 StepperMotor::RotateToWakeAngle 转到唤醒姿态")
+    check("开机姿态固定为 0 度" in stepper_src,
+          "LoadFromNvs 应固定开机角度为 0 度（不恢复断电前角度）")
     check("Property(\"threshold\", kPropertyTypeInteger" in motion and ", 1, 99)" in motion,
           "set_wake_word threshold 边界应为 1..99")
 

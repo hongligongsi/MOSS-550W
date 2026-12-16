@@ -37,6 +37,17 @@ Write-Host "== Run host unit tests =="
 & $exe
 if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: tests failed"; exit $LASTEXITCODE }
 
+Write-Host "== Build & run closed-loop PID simulation =="
+$exe2 = Join-Path $env:TEMP "moss_test_gimbal_pid.exe"
+& g++ -std=c++14 -Wall -Wextra -Werror -O2 `
+    -I "$root\tests\stubs" `
+    -I "$root\main\boards\esp-550w" `
+    "$root\tests\test_gimbal_pid.cpp" `
+    "$root\main\boards\esp-550w\gimbal_pid.cc" -o $exe2
+if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: gimbal pid test compile failed"; exit $LASTEXITCODE }
+& $exe2
+if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: gimbal pid tests failed"; exit $LASTEXITCODE }
+
 Write-Host "== Python static checks =="
 python "$root\tools\validate_config_json.py"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,0 +1,15 @@
+// 主机测试用最小 GPIO 桩：只提供 config.h 需要的 GPIO_NUM_x 常量
+#ifndef TEST_STUB_DRIVER_GPIO_H
+#define TEST_STUB_DRIVER_GPIO_H
+typedef int gpio_num_t;
+enum {
+    GPIO_NUM_NC = -1,
+    GPIO_NUM_0 = 0, GPIO_NUM_1 = 1, GPIO_NUM_2 = 2, GPIO_NUM_3 = 3,
+    GPIO_NUM_4 = 4, GPIO_NUM_5 = 5, GPIO_NUM_7 = 7, GPIO_NUM_8 = 8,
+    GPIO_NUM_9 = 9, GPIO_NUM_10 = 10, GPIO_NUM_11 = 11, GPIO_NUM_12 = 12,
+    GPIO_NUM_13 = 13, GPIO_NUM_14 = 14, GPIO_NUM_15 = 15, GPIO_NUM_16 = 16,
+    GPIO_NUM_17 = 17, GPIO_NUM_18 = 18, GPIO_NUM_21 = 21, GPIO_NUM_38 = 38,
+    GPIO_NUM_39 = 39, GPIO_NUM_40 = 40, GPIO_NUM_41 = 41, GPIO_NUM_42 = 42,
+    GPIO_NUM_45 = 45, GPIO_NUM_46 = 46, GPIO_NUM_47 = 47, GPIO_NUM_48 = 48
+};
+#endif
