@@ -53,7 +53,25 @@
 覆盖层可通过 `PlayEffect()` 常驻，也可通过 `Pulse()` 一次性播放；`ClearOverlay()` 恢复设备状态灯效
 （若天眼红灯仍在 1/2 档则保持红灯隐私提示）。`SetBrightness()` 提供 0~255 全局亮度缩放，
 当前效果、颜色、周期、亮度等状态通过 `GetEffect()` / `GetEffectColor()` / `GetEffectPeriodMs()` /
-`GetBrightness()` 读取，并由 `GET /api/status` 的 `led` 字段暴露给 Web 后台。
+`GetBrightness()` 读取，并由 `GET /api/status`、`GET /api/led` 的 `led` 字段暴露给 Web 后台。
+
+### 3.1 双灯链独立控制
+
+两条链硬件独立（主链 GPIO48 × 4 颗、副链 GPIO7 × 2 颗），固件支持分别控制：
+
+| 调用 | 行为 |
+|---|---|
+| `PlayEffectOn(LedTarget::Main, ...)` | 只切主链效果；副链若未独立覆盖则继续镜像主链 |
+| `PlayEffectOn(LedTarget::Sub, ...)` | 副链进入独立覆盖，使用自己的效果/颜色/周期/计时与 `sub_brightness_` 亮度 |
+| `PlayEffectOn(LedTarget::Both, ...)` | 清除副链覆盖，两链统一（`PlayEffect()` 等价此行为） |
+| `ClearSubOverride()` | 副链恢复镜像主链（Web 上选「自动 / 跟随主灯链」） |
+| `SetChainBrightness(target, b)` | 分链设置 0~255 亮度；`SetBrightness(b)` 等价 `Both` |
+
+优先级：**天眼红灯（等级 1/2 及渐灭期间）强制两链同步红色** > 副链独立覆盖 > 副链镜像主链。
+主副链各自维护 `elapsed_ms_` / `sub_elapsed_ms_`，所以相同效果在不同周期下也能各走各的动画；
+任何覆盖切换或亮度变化都会置 `out_valid_ = false`，下一帧强制重刷 RMT。
+
+Web 后台灯效卡片顶部新增「主灯链 / 副灯链」分段控件，API 用 `target: "main" | "sub" | "both"` 选择目标。
 
 ## 4. 帧循环
 

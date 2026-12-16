@@ -64,6 +64,13 @@ inline constexpr uint32_t MossRgb(uint8_t r, uint8_t g, uint8_t b) {
            static_cast<uint32_t>(b);
 }
 
+// 灯链选择：两条链硬件独立，可分别控制；Both = 两条一起（兼容旧接口）
+enum class LedTarget : uint8_t {
+    Main = 0,   // 主灯链 GPIO48 × 4
+    Sub  = 1,   // 副灯链 GPIO7  × 2
+    Both = 2,   // 主 + 副
+};
+
 class MossLedStrip : public Led {
 public:
     // 单例：板级通过 GetLed() 返回；天眼等模块通过同一实例联动红灯
@@ -90,15 +97,30 @@ public:
     void PlayEffect(MossLedEffect effect, uint32_t color,
                     uint16_t period_ms = 1000, bool persistent = true);
 
+    // ---- 双灯链独立控制 ----
+    // target=Main：同 PlayEffect（只改主链效果；副链若未独立覆盖则继续镜像主链）
+    // target=Sub ：副链进入独立覆盖模式，使用自己的效果/颜色/周期/亮度；
+    //              在天眼红灯生效期间仍让位于红灯，红灯结束后恢复副链覆盖
+    // target=Both：清除副链覆盖，两链同步使用该效果（整机统一）
+    void PlayEffectOn(LedTarget target, MossLedEffect effect, uint32_t color,
+                      uint16_t period_ms = 1000, bool persistent = true);
+
+    // 清除副链独立覆盖，副链恢复镜像主链（"自动/跟随"语义）
+    void ClearSubOverride();
+
     // 一次性脉冲（例如电机开始转动时闪一下琥珀色），duration_ms 后淡出
     void Pulse(uint32_t color, uint16_t duration_ms = 400);
 
-    // 清除覆盖层，立即恢复设备状态灯效
+    // 清除覆盖层，立即恢复设备状态灯效（同时清除副链独立覆盖）
     void ClearOverlay();
 
-    // 全局亮度 0~255（默认 255）；会影响所有效果
+    // 全局亮度 0~255（默认 255）；会影响两条链（等价 SetChainBrightness(Both)）
     void SetBrightness(uint8_t brightness);
     uint8_t GetBrightness() const;
+
+    // 分链亮度 0~255：Main 只改主链，Sub 只改副链，Both 同时改两链
+    void SetChainBrightness(LedTarget target, uint8_t brightness);
+    uint8_t GetChainBrightness(LedTarget target) const;
 
     // ---- 状态查询（供 /api/status、配置导出使用）----
     MossLedEffect GetEffect() const;
@@ -107,6 +129,12 @@ public:
     bool IsOverlay() const;
     bool IsPersistent() const;
     static const char* EffectName(MossLedEffect type);
+
+    // 副链独立覆盖状态查询（内部加锁，返回快照）
+    bool IsSubOverridden() const;
+    MossLedEffect GetSubEffect() const;
+    uint32_t GetSubColor() const;
+    uint16_t GetSubPeriodMs() const;
 
 private:
     MossLedStrip() = default;
@@ -130,6 +158,10 @@ struct Effect {
         bool          overlay    = false; // true = 覆盖层（天眼/瞬态）
     };
 
+    // 按 Effect 计算一条链的像素（纯渲染，不碰状态；主/副链共用）
+    void RenderEffect(const Effect& e, uint32_t elapsed_ms, int count,
+                      std::array<uint32_t, MOSS_LED_MAX_PIXELS>& px) const;
+
     void OnTimer();                       // esp_timer 回调（约 50Hz）
     void RenderFrame();                   // 计算并写两条灯链（调用前须持锁）
     void SetEffectLocked(const Effect& e);// 内部：切换效果（调用前须持锁）
@@ -138,7 +170,8 @@ struct Effect {
     bool IsDeviceStateExclusive() const;  // 是否处于"设备状态优先"阶段
 
     void WriteStrip(led_strip_handle_t strip, int count,
-                    const std::array<uint32_t, MOSS_LED_MAX_PIXELS>& pixels);
+                    const std::array<uint32_t, MOSS_LED_MAX_PIXELS>& pixels,
+                    uint8_t global_brightness);
     static uint32_t HsvToRgb(uint8_t h, uint8_t s, uint8_t v);
     static uint32_t LerpColor(uint32_t a, uint32_t b, float t);
     static uint32_t ScaleColor(uint32_t color, int factor); // factor 0~255
@@ -165,8 +198,14 @@ struct Effect {
     std::array<uint32_t, MOSS_LED_MAX_PIXELS> out_main_{};
     std::array<uint32_t, MOSS_LED_MAX_PIXELS> out_sub_{};
     bool out_valid_ = false;               // false = 还没有成功刷过一帧
-    Effect current_{};                     // 当前生效效果
-    uint32_t elapsed_ms_ = 0;              // 当前效果已播放时长
+    Effect current_{};                     // 主链当前生效效果（同时也是副链默认镜像源）
+    uint32_t elapsed_ms_ = 0;              // 主链当前效果已播放时长
+
+    // ---- 副链独立覆盖（LedTarget::Sub）----
+    bool     sub_override_    = false;     // true = 副链使用 sub_effect_，不再镜像主链
+    Effect   sub_effect_{};                // 副链独立效果
+    uint32_t sub_elapsed_ms_  = 0;         // 副链效果已播放时长
+    uint8_t  sub_brightness_  = 255;       // 副链全局亮度（仅副链覆盖时使用）
 
     // 渐变（用于 level=0 的 1s 渐灭、Pulse 淡出）
     bool     fading_        = false;

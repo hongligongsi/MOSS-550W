@@ -437,7 +437,13 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     <!-- 灯效 -->
     <section class="card">
       <h2><span class="ico">✳</span> 灯效</h2>
-      <div class="seg chips" id="effectBtns">
+      <label>灯链</label>
+      <div class="seg" id="ledChainBtns">
+        <button data-t="main" class="on">主灯链（GPIO48 ×4）</button>
+        <button data-t="sub">副灯链（GPIO7 ×2）</button>
+      </div>
+      <div class="hint" id="ledChainTip" style="margin:8px 0 0">副灯链：跟随主灯链</div>
+      <div class="seg chips" id="effectBtns" style="margin-top:12px">
         <button data-e="auto" class="on">自动</button>
         <button data-e="off">关闭</button>
         <button data-e="solid">常亮</button>
@@ -520,6 +526,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
 <script>
 const $ = id => document.getElementById(id);
 let effect='auto', axis='h', dir=1, red=0, ledTouched=0;
+let ledTarget='main', ledState=null;
 
 // ---- 外观主题：auto（跟随系统）/ light / dark，存 localStorage ----
 const THEME_KEY = 'moss550w.theme';
@@ -672,33 +679,61 @@ async function poll(){
     $('snapshotBtn').onclick=()=>window.open(snapshotUrl,'_blank','noopener');
   }
 
-  // 灯效
+  // 灯效（支持主/副灯链分别查看与设置）
   const l=s.led||{};
+  ledState=l;
   red=l.red_breath_level??0; setSeg('redBtns','data-r',red); $('redVal').textContent=red;
-  const le=l.effect||'auto';
-  if(['auto','off','solid','blink','breath','rainbow','chase','knightrider','pulse'].includes(le)){
-    effect=le; setSeg('effectBtns','data-e',effect);
+  renderLed(l);
+  $('ledChainTip').textContent = l.sub_override
+    ? ('副灯链：独立控制（'+(l.sub_effect||'solid')+'）')
+    : '副灯链：跟随主灯链';
+}
+
+// 按当前选中的灯链（主/副）把状态渲染到控件
+function renderLed(l){
+  if(!l) return;
+  const isSub = ledTarget==='sub';
+  let le, lc, lp, lb;
+  if(isSub){
+    le = l.sub_override ? (l.sub_effect||'solid') : 'auto';
+    lc = l.sub_override ? (l.sub_color||'#00ffff') : '#00ffff';
+    lp = l.sub_override ? (l.sub_period_ms||1000) : 1000;
+    lb = l.sub_brightness ?? l.brightness ?? 255;
+  }else{
+    le = l.effect||'auto';
+    lc = l.color||'#00ffff';
+    lp = l.period_ms||1000;
+    lb = l.brightness ?? 255;
   }
+  const list=['auto','off','solid','blink','breath','rainbow','chase','knightrider','pulse'];
+  if(list.includes(le)){ effect=le; setSeg('effectBtns','data-e',effect); }
   if(Date.now()-ledTouched>4000){
-    if(l.color) $('ledColor').value=l.color;
-    if(l.period_ms){ const pv=Math.min(3000,Math.max(100,+l.period_ms)); $('ledPeriod').value=pv; $('periodVal').textContent=pv+' ms'; }
-    if(typeof l.brightness==='number'){
-      const bp=Math.round(l.brightness*100/255);
-      $('ledBright').value=bp; $('ledBrightVal').textContent=bp+'%';
-    }
+    $('ledColor').value = lc;
+    const pv=Math.min(3000,Math.max(100,+lp));
+    $('ledPeriod').value=pv; $('periodVal').textContent=pv+' ms';
+    const bp=Math.round(lb*100/255);
+    $('ledBright').value=bp; $('ledBrightVal').textContent=bp+'%';
   }
 }
 
 // ---- 灯效 ----
 function applyLedEffect(){
   if(effect==='off'||effect==='auto') return;
-  api('/api/led',{effect,color:$('ledColor').value,period:+$('ledPeriod').value});
+  api('/api/led',{target:ledTarget,effect,color:$('ledColor').value,period:+$('ledPeriod').value});
 }
+$('ledChainBtns').onclick=e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  ledTarget=b.dataset.t; ledTouched=0;
+  setSeg('ledChainBtns','data-t',ledTarget);
+  renderLed(ledState);
+};
 $('effectBtns').onclick=e=>{
   const b=e.target.closest('button'); if(!b)return;
   effect=b.dataset.e; ledTouched=Date.now(); setSeg('effectBtns','data-e',effect);
-  api('/api/led',{effect,color:$('ledColor').value,period:+$('ledPeriod').value})
-    ?.then(j=>j&&toast(effect==='auto'?'已恢复自动灯效':'灯效已切换'));
+  api('/api/led',{target:ledTarget,effect,color:$('ledColor').value,period:+$('ledPeriod').value})
+    ?.then(j=>j&&toast(effect==='auto'
+      ? (ledTarget==='sub'?'副灯链已恢复跟随主灯链':'已恢复自动灯效')
+      : (ledTarget==='sub'?'副灯链灯效已切换':'灯效已切换')));
 };
 $('ledPeriod').oninput=e=>{ ledTouched=Date.now(); $('periodVal').textContent=e.target.value+' ms'; };
 $('ledPeriod').onchange=()=>applyLedEffect();
@@ -707,7 +742,7 @@ $('ledBright').oninput=e=>{ ledTouched=Date.now(); $('ledBrightVal').textContent
 $('ledBright').onchange=()=>{
   ledTouched=Date.now();
   const b=Math.round(+$('ledBright').value*2.55);
-  api('/api/led',{brightness:b})?.then(j=>j&&toast('亮度已调整'));
+  api('/api/led',{target:ledTarget,brightness:b})?.then(j=>j&&toast('亮度已调整'));
 };
 $('redBtns').onclick=e=>{
   const b=e.target.closest('button'); if(!b)return;

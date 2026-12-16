@@ -359,6 +359,18 @@ esp_err_t HandleStatus(httpd_req_t* req) {
     snprintf(led_color, sizeof(led_color), "#%06x", static_cast<unsigned>(led_strip.GetEffectColor() & 0xFFFFFF));
     cJSON_AddStringToObject(led, "color", led_color);
     cJSON_AddNumberToObject(led, "period_ms", led_strip.GetEffectPeriodMs());
+    // ---- 副灯链（GPIO7）独立状态 ----
+    // sub_override=true 表示副链脱离主链镜像、使用自己的效果/颜色/周期/亮度；
+    // false 时 sub_effect="mirror"，副链跟随主链相位。
+    const bool sub_ov = led_strip.IsSubOverridden();
+    cJSON_AddBoolToObject(led, "sub_override", sub_ov);
+    cJSON_AddStringToObject(led, "sub_effect",
+                            sub_ov ? MossLedStrip::EffectName(led_strip.GetSubEffect()) : "mirror");
+    char sub_color[8];
+    snprintf(sub_color, sizeof(sub_color), "#%06x", sub_ov ? static_cast<unsigned>(led_strip.GetSubColor() & 0xFFFFFF) : 0u);
+    cJSON_AddStringToObject(led, "sub_color", sub_color);
+    cJSON_AddNumberToObject(led, "sub_period_ms", sub_ov ? led_strip.GetSubPeriodMs() : 0);
+    cJSON_AddNumberToObject(led, "sub_brightness", led_strip.GetChainBrightness(LedTarget::Sub));
     cJSON_AddItemToObject(root, "led", led);
 
     cJSON_AddBoolToObject(root, "skyeye", IsSkyEyeRunning());
@@ -568,15 +580,19 @@ esp_err_t HandleTrackPost(httpd_req_t* req) {
 // POST /api/led —— 灯效控制
 // ============================================================================
 // ---------------------------------------------------------------------------
-// POST /api/led —— 灯效控制
-// body: { effect?, color?, period|period_ms?, brightness? }
+// POST /api/led —— 灯效控制（支持两条灯链独立控制）
+// body: { target?, effect?, color?, period|period_ms?, brightness? }
+//   target      main / sub / both（默认 both，兼容旧接口）
 //   effect      off / solid / blink / breath / rainbow / chase / knightrider / pulse / auto
-//               auto = 清除手动覆盖，恢复设备状态灯效（天眼红灯仍优先）
+//               - target=sub 时 auto 表示清除副链覆盖、恢复镜像主链（也可用 mirror）
+//               - auto 清除手动覆盖，恢复设备状态灯效（天眼红灯仍优先）
 //   color       "#RRGGBB" 或十进制整数，默认 0x00FFFF（青）
 //   period/period_ms  周期毫秒，默认 1000（钳位 50~10000，兼容文档旧字段 period_ms）
-//   brightness  可选全局亮度 0~255；仅传 brightness 时不改变当前效果
-// pulse 走一次性 Pulse()，其余走 PlayEffect(..., persistent=true) 常驻瞬态层。
-// 注意：天眼红灯覆盖层优先级更高，灯效命令可能被红灯遮住，属原厂设计。
+//   brightness  亮度 0~255，作用于 target 对应灯链；仅传 brightness 时只调亮度不改效果
+// 说明：
+//   - target=main 只改主链；target=both 会同时清除副链独立覆盖（整机统一）；
+//   - 副链进入独立覆盖后，主链/设备状态变化不影响副链；天眼红灯期间仍强制两链红灯；
+//   - 副链 pulse 以 Breath 效果常驻实现（副链无一次性到期回退，用 auto 清除）。
 // ---------------------------------------------------------------------------
 esp_err_t HandleLed(httpd_req_t* req) {
     if (!RequireAuth(req, true)) return ESP_OK;
@@ -585,6 +601,17 @@ esp_err_t HandleLed(httpd_req_t* req) {
 
     auto& strip = MossLedStrip::GetInstance();
     const std::string ip = GetPeerIp(req);
+
+    // ---- 解析目标灯链 ----
+    const char* target_str = GetJsonString(body, "target", "both");
+    LedTarget target = LedTarget::Both;
+    if (std::strcmp(target_str, "main") == 0)      target = LedTarget::Main;
+    else if (std::strcmp(target_str, "sub") == 0)  target = LedTarget::Sub;
+    else if (std::strcmp(target_str, "both") == 0) target = LedTarget::Both;
+    else {
+        cJSON_Delete(body);
+        return SendStatusError(req, "400 Bad Request", "target must be main/sub/both");
+    }
 
     // 可选：仅调整亮度（请求体不含 effect 字段）
     cJSON* eff_item = cJSON_GetObjectItemCaseSensitive(body, "effect");
@@ -597,9 +624,10 @@ esp_err_t HandleLed(httpd_req_t* req) {
         int b = br_item->valueint;
         if (b < 0) b = 0;
         if (b > 255) b = 255;
-        strip.SetBrightness(static_cast<uint8_t>(b));
+        strip.SetChainBrightness(target, static_cast<uint8_t>(b));
         cJSON_Delete(body);
-        AdminAuth::GetInstance().Log(ip, "led", std::string("brightness=") + std::to_string(b), true);
+        AdminAuth::GetInstance().Log(ip, "led",
+            std::string("brightness=") + std::to_string(b) + " target=" + target_str, true);
         return SendJson(req, MakeOk("brightness applied"));
     }
     if (!cJSON_IsString(eff_item) || eff_item->valuestring == nullptr) {
@@ -612,7 +640,7 @@ esp_err_t HandleLed(httpd_req_t* req) {
         int b = br_item->valueint;
         if (b < 0) b = 0;
         if (b > 255) b = 255;
-        strip.SetBrightness(static_cast<uint8_t>(b));
+        strip.SetChainBrightness(target, static_cast<uint8_t>(b));
     }
 
     int period_val = GetJsonInt(body, "period", GetJsonInt(body, "period_ms", 1000));
@@ -621,6 +649,35 @@ esp_err_t HandleLed(httpd_req_t* req) {
     uint16_t period = static_cast<uint16_t>(period_val);
     uint32_t color = ParseColor(body, "color", 0x00FFFF);
 
+    // ---- 副灯链独立控制 ----
+    if (target == LedTarget::Sub) {
+        if (std::strcmp(effect, "auto") == 0 || std::strcmp(effect, "mirror") == 0) {
+            strip.ClearSubOverride();
+            cJSON_Delete(body);
+            AdminAuth::GetInstance().Log(ip, "led", "sub=mirror", true);
+            return SendJson(req, MakeOk("sub strip follows main again"));
+        }
+        MossLedEffect e = MossLedEffect::Solid;
+        if      (std::strcmp(effect, "off") == 0)         e = MossLedEffect::Off;
+        else if (std::strcmp(effect, "solid") == 0)       e = MossLedEffect::Solid;
+        else if (std::strcmp(effect, "blink") == 0)       e = MossLedEffect::Blink;
+        else if (std::strcmp(effect, "breath") == 0)      e = MossLedEffect::Breath;
+        else if (std::strcmp(effect, "pulse") == 0)       e = MossLedEffect::Breath;
+        else if (std::strcmp(effect, "rainbow") == 0)     e = MossLedEffect::Rainbow;
+        else if (std::strcmp(effect, "chase") == 0)       e = MossLedEffect::Chase;
+        else if (std::strcmp(effect, "knightrider") == 0) e = MossLedEffect::KnightRider;
+        else {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request",
+                                   "invalid effect (off/solid/blink/breath/rainbow/chase/knightrider/pulse/auto)");
+        }
+        strip.PlayEffectOn(LedTarget::Sub, e, color, period, true);
+        cJSON_Delete(body);
+        AdminAuth::GetInstance().Log(ip, "led", std::string("sub effect=") + effect, true);
+        return SendJson(req, MakeOk("sub strip effect applied"));
+    }
+
+    // ---- 主链 / 整机 ----
     if (std::strcmp(effect, "auto") == 0) {
         strip.ClearOverlay();
         cJSON_Delete(body);
@@ -628,6 +685,7 @@ esp_err_t HandleLed(httpd_req_t* req) {
         return SendJson(req, MakeOk("auto led effect restored"));
     }
     if (std::strcmp(effect, "pulse") == 0) {
+        if (target == LedTarget::Both) strip.ClearSubOverride();
         strip.Pulse(color, period);
         cJSON_Delete(body);
         AdminAuth::GetInstance().Log(ip, "led", "effect=pulse", true);
@@ -648,10 +706,42 @@ esp_err_t HandleLed(httpd_req_t* req) {
                                "invalid effect (off/solid/blink/breath/rainbow/chase/knightrider/pulse/auto)");
     }
 
-    strip.PlayEffect(e, color, period, true);
+    strip.PlayEffectOn(target, e, color, period, true);
     cJSON_Delete(body);
-    AdminAuth::GetInstance().Log(ip, "led", std::string("effect=") + effect, true);
+    AdminAuth::GetInstance().Log(ip, "led",
+        std::string("effect=") + effect + " target=" + target_str, true);
     return SendJson(req, MakeOk("led effect applied"));
+}
+
+// ============================================================================
+// GET /api/led —— 查询当前灯效（含副灯链独立状态）
+// ============================================================================
+esp_err_t HandleLedGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    auto& s = MossLedStrip::GetInstance();
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    const int red = s.GetRedBreathLevel();
+    cJSON_AddNumberToObject(root, "red_breath_level", red);
+    cJSON_AddNumberToObject(root, "brightness", s.GetBrightness());
+    const char* eff = "auto";
+    if (red == 2) eff = "red_solid";
+    else if (red == 1) eff = "red_breath";
+    else if (s.IsOverlay()) eff = s.IsPersistent() ? MossLedStrip::EffectName(s.GetEffect()) : "pulse";
+    cJSON_AddStringToObject(root, "effect", eff);
+    char color[8];
+    snprintf(color, sizeof(color), "#%06x", static_cast<unsigned>(s.GetEffectColor() & 0xFFFFFF));
+    cJSON_AddStringToObject(root, "color", color);
+    cJSON_AddNumberToObject(root, "period_ms", s.GetEffectPeriodMs());
+    const bool sub_ov = s.IsSubOverridden();
+    cJSON_AddBoolToObject(root, "sub_override", sub_ov);
+    cJSON_AddStringToObject(root, "sub_effect", sub_ov ? MossLedStrip::EffectName(s.GetSubEffect()) : "mirror");
+    char scolor[8];
+    snprintf(scolor, sizeof(scolor), "#%06x", sub_ov ? static_cast<unsigned>(s.GetSubColor() & 0xFFFFFF) : 0u);
+    cJSON_AddStringToObject(root, "sub_color", scolor);
+    cJSON_AddNumberToObject(root, "sub_period_ms", sub_ov ? s.GetSubPeriodMs() : 0);
+    cJSON_AddNumberToObject(root, "sub_brightness", s.GetChainBrightness(LedTarget::Sub));
+    return SendJson(req, root);
 }
 
 // ============================================================================
@@ -1043,6 +1133,7 @@ httpd_uri_t kUris[] = {
     { "/api/wakeword",     HTTP_POST,    HandleWakeWordPost, nullptr },
     { "/api/track",        HTTP_GET,     HandleTrackGet,     nullptr },
     { "/api/track",        HTTP_POST,    HandleTrackPost,    nullptr },
+    { "/api/led",          HTTP_GET,     HandleLedGet,       nullptr },
     { "/api/led",          HTTP_POST,    HandleLed,          nullptr },
     { "/api/led/red",      HTTP_POST,    HandleLedRed,       nullptr },
     { "/api/motor",        HTTP_POST,    HandleMotor,        nullptr },
@@ -1090,7 +1181,7 @@ esp_err_t AdminServer::Start(uint16_t port) {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = port;
     config.uri_match_fn = httpd_uri_match_wildcard;
-    config.max_uri_handlers = 24;
+    config.max_uri_handlers = 28;   // 当前 24 条，留余量
     config.stack_size = 8192;
 
     httpd_handle_t server = nullptr;

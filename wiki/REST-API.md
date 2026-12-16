@@ -93,12 +93,13 @@ Web 管理后台监听 `:8080`，所有控制接口使用 POST 和 JSON。
 
 ## POST /api/led
 
-切换灯效或调整亮度：
+切换灯效或调整亮度。**两条灯链可分别控制**（主灯链 GPIO48×4 / 副灯链 GPIO7×2）：
 
 ```json
 {
+  "target": "sub",
   "effect": "breath",
-  "color": "#00ffff",
+  "color": "#ff0000",
   "period_ms": 2000,
   "brightness": 204
 }
@@ -106,10 +107,11 @@ Web 管理后台监听 `:8080`，所有控制接口使用 POST 和 JSON。
 
 | 字段 | 说明 |
 |---|---|
-| `effect` | 灯效名，见下表；`auto` 恢复设备状态灯效（天眼红灯仍优先） |
+| `target` | `main`（只控制主灯链）/ `sub`（副灯链独立控制）/ `both`（整机，默认，兼容旧接口） |
+| `effect` | 灯效名，见下表；`auto` 恢复设备状态灯效（`target=sub` 表示清除副链覆盖、恢复镜像主链，也可写 `mirror`） |
 | `color` | `#RRGGBB` 或十进制整数，默认 `#00ffff` |
 | `period` / `period_ms` | 周期毫秒，两者都接受，默认 1000，钳位 50~10000 |
-| `brightness` | 可选全局亮度 0~255；仅传 `brightness` 时只调整亮度，不切换当前效果 |
+| `brightness` | 亮度 0~255，作用于 `target` 对应灯链；仅传 `brightness` 时只调整亮度，不切换当前效果 |
 
 效果可选：
 
@@ -122,11 +124,18 @@ breath
 rainbow
 chase
 knightrider
-pulse        一次性脉冲（播放后自动回到设备状态灯效）
+pulse        一次性脉冲（播放后自动回到设备状态灯效；副链上以 breath 常驻实现）
 ```
 
-非法 `effect` 返回 `400`；`auto`、`pulse` 和手动灯效都会写入操作日志。
-`GET /api/status` 的 `led` 对象会返回当前 `effect`、`color`、`period_ms`、`brightness`、`overlay` 与 `red_breath_level`。
+行为说明：
+
+- `target=main` 只改主链；若副链未独立覆盖，副链继续镜像主链；
+- `target=sub` 后副链进入独立模式，使用自己的效果/颜色/周期/亮度与计时，主链或设备状态变化不再影响副链；
+- `target=both` 会清除副链独立覆盖、两链统一；
+- 天眼红灯（等级 1/2）与红灯渐灭期间强制两链同步红色，副链独立覆盖暂时让位，红灯结束后恢复。
+
+非法 `effect` / `target` 返回 `400`；操作写入审计日志。
+`GET /api/led` 与 `GET /api/status` 的 `led` 对象返回主链 `effect/color/period_ms/brightness/overlay/red_breath_level`，以及副链 `sub_override/sub_effect/sub_color/sub_period_ms/sub_brightness`（未覆盖时 `sub_effect="mirror"`）。
 
 ## POST /api/led/red
 

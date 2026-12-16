@@ -321,15 +321,47 @@ void MossLedStrip::SetRedBreathLevel(int level) {
 //   persistent=false 一次性，OnTimer 检测到 elapsed>=period 后自动回状态灯效
 //   overlay=true     标记为覆盖层，OnStateChanged 期间不会被状态切换抢走
 // ---------------------------------------------------------------------------
-// PlayEffect：通用覆盖效果，Web 后台 /api/led 走这里，brightness 固定 255。
+// PlayEffect：整机统一效果（等价 PlayEffectOn(Both)），Web 后台旧接口走这里。
 void MossLedStrip::PlayEffect(MossLedEffect effect, uint32_t color,
                               uint16_t period_ms, bool persistent) {
+    PlayEffectOn(LedTarget::Both, effect, color, period_ms, persistent);
+}
+
+// ---------------------------------------------------------------------------
+// PlayEffectOn：按灯链分别控制（主链 / 副链 / 整机）
+//   Main：只切主链效果（副链若没独立覆盖则继续镜像主链，否则保持自己的效果）
+//   Sub ：副链进入独立覆盖，颜色/周期/亮度独立；天眼红灯期间仍让位于红灯
+//   Both：两条链统一使用本效果，并清除副链独立覆盖
+// 任何切换都会清 out_valid_，强制下一帧重新刷 RMT（亮度/颜色/覆盖切换即时生效）。
+// ---------------------------------------------------------------------------
+void MossLedStrip::PlayEffectOn(LedTarget target, MossLedEffect effect, uint32_t color,
+                                uint16_t period_ms, bool persistent) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!initialized_) {
         return;
     }
+    if (target == LedTarget::Sub) {
+        sub_effect_ = Effect{effect, color, period_ms, 255, true, true};
+        sub_override_ = true;
+        sub_elapsed_ms_ = 0;
+        out_valid_ = false;
+        return;
+    }
     Effect e{effect, color, period_ms, 255, persistent, true};
     SetEffectLocked(e);
+    if (target == LedTarget::Both) {
+        sub_override_ = false;
+        sub_elapsed_ms_ = 0;
+    }
+    out_valid_ = false;
+}
+
+// 清除副链独立覆盖：副链恢复镜像主链（后台选「自动/跟随主灯链」时调用）
+void MossLedStrip::ClearSubOverride() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sub_override_ = false;
+    sub_elapsed_ms_ = 0;
+    out_valid_ = false;
 }
 
 // Pulse：一次性脉冲反馈（电机转动、按钮点击等），
@@ -351,6 +383,10 @@ void MossLedStrip::ClearOverlay() {
     if (!initialized_) {
         return;
     }
+    // 恢复整机自动：同时清除副链独立覆盖
+    sub_override_ = false;
+    sub_elapsed_ms_ = 0;
+    out_valid_ = false;
     if (red_level_ == 1) {
         Effect e{MossLedEffect::Breath, COL_RED, 1000, 100, true, true};
         SetEffectLocked(e);
@@ -364,13 +400,46 @@ void MossLedStrip::ClearOverlay() {
 }
 
 void MossLedStrip::SetBrightness(uint8_t brightness) {
+    SetChainBrightness(LedTarget::Both, brightness);
+}
+
+// 分链亮度：局部修改单链，两链可各自不同亮度
+void MossLedStrip::SetChainBrightness(LedTarget target, uint8_t brightness) {
     std::lock_guard<std::mutex> lock(mutex_);
-    brightness_ = brightness;
+    if (target == LedTarget::Main || target == LedTarget::Both) brightness_ = brightness;
+    if (target == LedTarget::Sub  || target == LedTarget::Both) sub_brightness_ = brightness;
+    out_valid_ = false;   // 亮度变了要强制重刷（像素本身可能没变）
 }
 
 uint8_t MossLedStrip::GetBrightness() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return brightness_;
+}
+
+uint8_t MossLedStrip::GetChainBrightness(LedTarget target) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (target == LedTarget::Sub) return sub_brightness_;
+    return brightness_;
+}
+
+bool MossLedStrip::IsSubOverridden() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sub_override_;
+}
+
+MossLedEffect MossLedStrip::GetSubEffect() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sub_effect_.type;
+}
+
+uint32_t MossLedStrip::GetSubColor() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sub_effect_.color;
+}
+
+uint16_t MossLedStrip::GetSubPeriodMs() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sub_effect_.period_ms;
 }
 
 MossLedEffect MossLedStrip::GetEffect() const {
@@ -448,6 +517,7 @@ void MossLedStrip::OnTimer() {
     }
 
     elapsed_ms_ += kTimerPeriodMs;
+    if (sub_override_) sub_elapsed_ms_ += kTimerPeriodMs;
 
     // 一次性效果播完 -> 回到设备状态灯效
     if (!current_.persistent && !fading_ && elapsed_ms_ >= current_.period_ms) {
@@ -467,22 +537,94 @@ void MossLedStrip::OnTimer() {
 }
 
 // ---------------------------------------------------------------------------
+// RenderEffect：按一条 Effect 计算某条灯链的像素（主/副链共用同一套渲染）
+//   e           效果描述（type/color/period/brightness）
+//   elapsed_ms  该链效果已播放时长（主副链各自独立计时，互不干扰）
+//   count       该链灯珠数量
+//   px          输出像素数组（未用到的下标保持 0）
+// ---------------------------------------------------------------------------
+void MossLedStrip::RenderEffect(const Effect& e, uint32_t local_elapsed_ms, int count,
+                                std::array<uint32_t, MOSS_LED_MAX_PIXELS>& px) const {
+    // 常亮/全灭等无周期效果 period=0，用 1 兜底避免取模除零
+    const uint16_t period = std::max<uint16_t>(e.period_ms, 1);
+    const uint16_t phase = static_cast<uint16_t>(local_elapsed_ms % period);
+
+    switch (e.type) {
+        case MossLedEffect::Off: {
+            for (int i = 0; i < count; ++i) px[i] = COL_OFF;
+            break;
+        }
+        case MossLedEffect::Solid: {
+            uint32_t c = ScaleColor(e.color, e.brightness);
+            for (int i = 0; i < count; ++i) px[i] = c;
+            break;
+        }
+        case MossLedEffect::Blink: {
+            // 每 period 翻转一次亮/灭
+            uint32_t c = (phase < period / 2)
+                             ? ScaleColor(e.color, e.brightness)
+                             : COL_OFF;
+            for (int i = 0; i < count; ++i) px[i] = c;
+            break;
+        }
+        case MossLedEffect::Breath: {
+            // 查表代替每帧 cosf()：余弦缓动 + 感知整形，低亮度段更顺滑
+            const int amp = BreathAmp(phase, period) * e.brightness / 255;
+            uint32_t c = ScaleColor(e.color, amp);
+            for (int i = 0; i < count; ++i) px[i] = c;
+            break;
+        }
+        case MossLedEffect::Rainbow: {
+            for (int i = 0; i < count; ++i) {
+                uint8_t h = static_cast<uint8_t>(
+                    (static_cast<uint32_t>(local_elapsed_ms) * 256 / period +
+                     static_cast<uint32_t>(i) * 256 / std::max(count, 1)) & 0xFF);
+                px[i] = ScaleColor(HsvToRgb(h, 255, 255), e.brightness);
+            }
+            break;
+        }
+        case MossLedEffect::Chase: {
+            const int n = std::max(count, 1);
+            int head = static_cast<int>(local_elapsed_ms * n / period) % n;
+            uint32_t lit = ScaleColor(e.color, e.brightness);
+            uint32_t tail = ScaleColor(e.color, 8);   // 提到循环外，避免逐颗重复计算
+            for (int i = 0; i < count; ++i) {
+                px[i] = (i == head) ? lit : tail;
+            }
+            break;
+        }
+        case MossLedEffect::KnightRider: {
+            const int n = std::max(count, 1);
+            int pos = (phase < period / 2)
+                          ? static_cast<int>(phase * 2 * n / period)
+                          : static_cast<int>((period - phase) * 2 * n / period);
+            if (pos >= n) pos = n - 1;
+            if (pos < 0) pos = 0;
+            uint32_t lit = ScaleColor(e.color, e.brightness);
+            for (int i = 0; i < count; ++i) {
+                int d = std::abs(i - pos);
+                px[i] = (d == 0) ? lit
+                      : (d == 1) ? ScaleColor(e.color, e.brightness / 3)
+                                 : COL_OFF;
+            }
+            break;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 计算一帧像素并输出（所有效果在此统一算帧，避免多处 refresh 打架）
-// 分支 A：fading_ 为真 → 只在 fade_from_..fade_to_ 间做线性插值，填满主链，
-//         t>=1 时清 fading_ 并 ApplyDeviceStateLocked() 恢复状态灯效。
-// 分支 B：按 current_.type 算效果。phase = elapsed_ms_ % period（period=0 用 1 兜底）：
-//   Off       全灭
-//   Solid     全链同色 × brightness
-//   Blink     phase < period/2 亮，否则灭
-//   Breath    (1-cos(2π·phase/period))/2 得 0..1 平滑呼吸
-//   Rainbow   每颗灯珠按 (时间 + 位置) 偏移色相，HSV→RGB
-//   Chase     单点亮头随时间在链上循环前进，其余留 8/255 余辉
-//   KnightRider 亮点来回扫描，相邻一颗留 1/3 亮度拖尾
-// 最后：子链按主链相位映射 → 记录 last_main_color_ 供渐灭取起点 → WriteStrip×2。
+// 两条链独立渲染规则：
+//   - 天眼红灯（red_level_ != 0）与渐灭期间：两链同步显示红色覆盖/渐灭；
+//   - 副链有独立覆盖（sub_override_ 且非红灯）→ 用 sub_effect_/sub_brightness_ 单独渲染；
+//   - 否则副链默认镜像主链（sub_px[i] = main_px[i % main_count]），保持"双眼"呼应；
+//   - 亮度变化/覆盖切换会把 out_valid_ 置 false，确保下一帧强制刷 RMT。
 // ---------------------------------------------------------------------------
 void MossLedStrip::RenderFrame() {
     std::array<uint32_t, MOSS_LED_MAX_PIXELS> main_px{};
     std::array<uint32_t, MOSS_LED_MAX_PIXELS> sub_px{};
+    // 红灯生效期间强制两链同步显示红色（红灯优先于副链独立覆盖）
+    const bool sub_independent = sub_override_ && red_level_ == 0;
 
     if (fading_) {
         fade_elapsed_ += kTimerPeriodMs;
@@ -492,81 +634,23 @@ void MossLedStrip::RenderFrame() {
         const float shaped = TimeShape(t) / 255.0f;
         uint32_t c = LerpColor(fade_from_, fade_to_, shaped);
         for (int i = 0; i < main_count_; ++i) main_px[i] = c;
+        // 红灯渐灭同时作用于副链，避免主链灭了副链还亮红
+        for (int i = 0; i < sub_count_; ++i) sub_px[i] = c;
         if (t >= 1.0f) {
             fading_ = false;
             ApplyDeviceStateLocked();   // 渐灭结束后恢复状态灯效
         }
     } else {
-        // 常亮/全灭等无周期效果 period=0，用 1 兜底避免取模除零
-        const uint16_t period = std::max<uint16_t>(current_.period_ms, 1);
-        const uint16_t phase = static_cast<uint16_t>(elapsed_ms_ % period);
-
-        switch (current_.type) {
-            case MossLedEffect::Off: {
-                for (int i = 0; i < main_count_; ++i) main_px[i] = COL_OFF;
-                break;
-            }
-            case MossLedEffect::Solid: {
-                uint32_t c = ScaleColor(current_.color, current_.brightness);
-                for (int i = 0; i < main_count_; ++i) main_px[i] = c;
-                break;
-            }
-            case MossLedEffect::Blink: {
-                // 每 period 翻转一次亮/灭
-                uint32_t c = (phase < period / 2)
-                                 ? ScaleColor(current_.color, current_.brightness)
-                                 : COL_OFF;
-                for (int i = 0; i < main_count_; ++i) main_px[i] = c;
-                break;
-            }
-            case MossLedEffect::Breath: {
-                // 查表代替每帧 cosf()：余弦缓动 + 感知整形，低亮度段更顺滑
-                const int amp = BreathAmp(phase, period) * current_.brightness / 255;
-                uint32_t c = ScaleColor(current_.color, amp);
-                for (int i = 0; i < main_count_; ++i) main_px[i] = c;
-                break;
-            }
-            case MossLedEffect::Rainbow: {
-                for (int i = 0; i < main_count_; ++i) {
-                    uint8_t h = static_cast<uint8_t>(
-                        (static_cast<uint32_t>(elapsed_ms_) * 256 / period +
-                         static_cast<uint32_t>(i) * 256 / std::max(main_count_, 1)) & 0xFF);
-                    main_px[i] = ScaleColor(HsvToRgb(h, 255, 255), current_.brightness);
-                }
-                break;
-            }
-            case MossLedEffect::Chase: {
-                const int n = std::max(main_count_, 1);
-                int head = static_cast<int>(elapsed_ms_ * n / period) % n;
-                uint32_t lit = ScaleColor(current_.color, current_.brightness);
-                uint32_t tail = ScaleColor(current_.color, 8);   // 提到循环外，避免逐颗重复计算
-                for (int i = 0; i < main_count_; ++i) {
-                    main_px[i] = (i == head) ? lit : tail;
-                }
-                break;
-            }
-            case MossLedEffect::KnightRider: {
-                const int n = std::max(main_count_, 1);
-                int pos = (phase < period / 2)
-                              ? static_cast<int>(phase * 2 * n / period)
-                              : static_cast<int>((period - phase) * 2 * n / period);
-                if (pos >= n) pos = n - 1;
-                if (pos < 0) pos = 0;
-                uint32_t lit = ScaleColor(current_.color, current_.brightness);
-                for (int i = 0; i < main_count_; ++i) {
-                    int d = std::abs(i - pos);
-                    main_px[i] = (d == 0) ? lit
-                               : (d == 1) ? ScaleColor(current_.color, current_.brightness / 3)
-                                          : COL_OFF;
-                }
-                break;
+        RenderEffect(current_, elapsed_ms_, main_count_, main_px);
+        if (sub_independent) {
+            // 副链独立效果：自己的效果、颜色、周期、亮度和计时
+            RenderEffect(sub_effect_, sub_elapsed_ms_, sub_count_, sub_px);
+        } else {
+            // 子链 1313 组：跟随主链相位，形成两链呼应的"眼睛"效果
+            for (int i = 0; i < sub_count_; ++i) {
+                sub_px[i] = main_px[i % std::max(main_count_, 1)];
             }
         }
-    }
-
-    // 子链 1313 组：跟随主链相位，形成两链呼应的"眼睛"效果
-    for (int i = 0; i < sub_count_; ++i) {
-        sub_px[i] = main_px[i % std::max(main_count_, 1)];
     }
 
     if (main_count_ > 0) last_main_color_ = main_px[0];
@@ -581,25 +665,27 @@ void MossLedStrip::RenderFrame() {
                               !std::equal(sub_px.begin(), sub_px.begin() + sub_count_,
                                           out_sub_.begin());
     if (main_changed) {
-        WriteStrip(main_strip_, main_count_, main_px);
+        WriteStrip(main_strip_, main_count_, main_px, brightness_);
         out_main_ = main_px;
     }
     if (sub_changed) {
-        WriteStrip(sub_strip_, sub_count_, sub_px);
+        WriteStrip(sub_strip_, sub_count_, sub_px,
+                   sub_independent ? sub_brightness_ : brightness_);
         out_sub_ = sub_px;
     }
     out_valid_ = true;
 }
 
-// 把像素数组刷到一条灯链：先乘全局 brightness_，再拆成 r/g/b 逐颗 set_pixel。
+// 把像素数组刷到一条灯链：先乘传入的链亮度（主/副链可不同），再拆成 r/g/b 逐颗 set_pixel。
 // strip 为 nullptr（该链初始化失败）时直接返回，保证单链可用。
 void MossLedStrip::WriteStrip(led_strip_handle_t strip, int count,
-                              const std::array<uint32_t, MOSS_LED_MAX_PIXELS>& pixels) {
+                              const std::array<uint32_t, MOSS_LED_MAX_PIXELS>& pixels,
+                              uint8_t global_brightness) {
     if (strip == nullptr) {
         return;
     }
     for (int i = 0; i < count; ++i) {
-        uint32_t c = ScaleColor(pixels[i], brightness_);
+        uint32_t c = ScaleColor(pixels[i], global_brightness);
         // led_strip 配置为 GRB 分量序，但 API 仍按 (r,g,b) 传参，驱动内部重排
         led_strip_set_pixel(strip, i,
                             static_cast<uint8_t>((c >> 16) & 0xFF),
