@@ -4,7 +4,7 @@
 
 ## 第一阶段：构建与真机基线
 
-- [ ] 在 ESP-IDF v6.0.1+ 完成完整编译；
+- [x] 在 ESP-IDF v6.0.1+ 完成完整编译；（ESP-IDF v6.1.1，`D:\Espressif`；已烧录真机 COM3 实测启动，见 `34ff39f`）
 - [ ] 核对 V3.0 实板所有 GPIO；
 - [ ] 验证 OLED 显示；
 - [ ] 验证 I2S 麦克风与扬声器；
@@ -63,6 +63,13 @@
 - [x] 增加配置文件校验；（`tools/validate_config_json.py` + `config_validate.h` 运行时校验）
 - [x] 增加多上游版本兼容说明。（`wiki/Upstream-Compatibility.md`）
 
+## 第七阶段：时间、显示与集成（V3.1 扩展）
+
+- [x] SNTP 时间兜底与后台时区设置；（`time_sync.h/.cc`：IP 获取后启动 lwIP SNTP，默认 `ntp.aliyun.com` 每小时重同步，作为小智云端 `server_time` 的兜底；`GET/POST /api/time` 改时区/NTP/自动开关并可立即校准，配置存 NVS；配合 `patches/time-sync.patch` 统一 UTC+POSIX TZ 模型）
+- [x] 后台屏幕方向与熄屏调整；（`moss_oled_display.h/.cc`：方向 0/180°/左右镜像/上下镜像 + 无操作熄屏秒数，立即生效并掉电保存；`GET/POST /api/display`，管理页含方向分段控件与熄屏滑杆，0=常亮）
+- [x] MQTT 与 Home Assistant Discovery；（`moss_mqtt.h/.cc`：esp-mqtt 独立 worker 任务串行收发，自动重连 5s；连接后向 `<prefix>/<component>/<node>_<object>/config` 发布 retained 发现配置，HA 自动出现设备「MOSS 550W」下 16 个实体：双灯链 light、追踪/天眼/红灯 switch、云台 pan/tilt number、电量/电压/RSSI/温度/内存/运行时间 sensor、锁定 binary_sensor、重启/回中 button；状态 5s 上报 + 变化即时上报；`GET/POST /api/mqtt` 配置 Broker/账号/ClientID/Discovery 前缀）
+- [x] 美化配网界面（MOSS 550W 品牌化）；（`wifi_configuration.html` 换 MOSS 550W 品牌皮肤：与后台同一套 Apple System Colors 设计令牌、品牌头图与中英双语标题；配网热点名改为 `MOSS-550W-XXXX`，见 `patches/wifi-ap-ssid.patch` + `Esp550wBoard::GetSsidPrefix()`）
+
 ## 实施记录
 
 | 日期 | 变更 | 问题与说明 |
@@ -75,13 +82,16 @@
 | 2026-12-16 | 远程提交与 CI | 主分支提交 `675a38d`（阶段 2–6 代码/文档/测试）；`d687cae` 补齐 `.github/workflows/ci.yml`；GitHub Actions 运行 `49835528713` 整体成功（`host-tests` 11s、`static-analysis` 20s、`esp32-build` 信息性任务） |
 | 2026-12-17 | MCP 工具全面优化 | 新增 `mcp_logic.h` 统一参数校验/确认词/冷却器；修复 `rotate_both` 双轴启动与 `save_current_as_wake` 仅存水平轴问题；新增 `self.motion.stop` / `go_to_reset`；全工具统一 `WithHint` 错误引导与结构化日志（`ok`/`ms`）；天眼记录具体失败原因并防抖；OTA 启动自动关天眼；新增集成契约测试并接入 CI |
 | 2026-12-16 | 灯效控制完善 | `/api/led` 支持 `auto` 恢复设备状态灯效、全局亮度（仅传 brightness 不切效果）、`period`/`period_ms` 兼容与参数校验；`/api/status` 回显当前灯效状态；Web 后台新增自动/亮度控件与状态回显；`ClearOverlay()` 保留天眼红灯优先级 |
+| 2026-12-17 | SNTP/时区、屏幕调节、MQTT/HA、配网品牌化 | 提交 `dd11654`（`time_sync` + `/api/time`、OLED 方向/熄屏 + `/api/display`、`moss_mqtt` 16 实体 HA Discovery + `/api/mqtt`）、`fe04015`（OLED 表情动画优化）、`9245111`（配网热点 `MOSS-550W-XXXX`）；时区模型统一为 UTC + POSIX TZ，`ota.cc` 不再手工偏移 |
+| 2026-12-17 | 真机首启崩溃修复 | 提交 `34ff39f`：①板级构造提前 `esp_netif_init`/事件循环，修复 `tcpip_send_msg_wait_sem` 断言；②httpd 控制端口冲突（32768 留给配网组件，32769~32771 分给后台/天眼/OTA），修复配网页 abort；真机 COM3 实测启动至配网模式稳定运行 |
 
 ## 未完成项（阻塞原因）
 
-- **第一阶段全部条目**：`C:\Espressif` 工具链目录在会话中途丢失，当前机器无法执行 `idf.py build`；
-  且 GPIO/OLED/I2S/ADC/电机/WS2812 验证均依赖 V3.0 实物板，本轮无法执行。
-  - 已完成的静态准备工作：板级配置校验（`config_validate.h`）与硬件版本检测（`board_info.cc`）已就绪，恢复 ESP-IDF 后可直接 `idf.py set-target esp32s3 && idf.py build`。
-- **OV2640 稳定性测试 / 真机稳定性验证**：需实物板长时间运行。
+- **第一阶段部分条目**：工具链已恢复到 `D:\Espressif`（ESP-IDF v6.1.1），真机 COM3 已验证完整启动至
+  Wi-Fi 配网模式（热点与配网页正常，见提交 `34ff39f`）；剩余未逐项核对：GPIO 全量复核、I2S 麦克风/扬声器、
+  ADC 电量精度、电机方向与相序、WS2812 数量排布——需对着 V3.0 实板逐项确认。
+  - 已就绪：板级配置校验（`config_validate.h`）、硬件版本检测（`board_info.cc`）、警告门禁（`check_warnings.py`）。
+- **OV2640 稳定性测试 / 真机长时间稳定性验证**：需实物板连续运行观察（摄像头推流、MQTT 重连、NVS 写入寿命等）。
 
 ## 非目标
 
