@@ -85,7 +85,7 @@ idf.py -p COM5 flash monitor
 
 ## 7. 配网与访问后台
 
-设备启动后按小智流程完成 WiFi 配网。连接同一网络后访问：
+设备启动后按小智流程完成 WiFi 配网：手机连接设备热点 **`MOSS-550W-XXXX`**（无密码，`XXXX` 为 MAC 后两位，如 `7141`），浏览器打开 `http://192.168.4.1` 选择家庭 WiFi 并输入密码。连接同一网络后访问：
 
 ```text
 http://moss-admin.local

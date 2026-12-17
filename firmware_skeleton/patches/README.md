@@ -9,6 +9,7 @@
 | `wakeword-runtime.patch` | 运行时修改唤醒词 | `main/audio/{audio_engine.h,audio_service.h,audio_service.cc,engines/afe_audio_engine.*,wake_words/custom_wake_word.*}` 共 7 个文件 | ESP32-S3 + PSRAM + MultiNet(mn7) 模型 |
 | `wake-angle.patch` | 唤醒时云台转到唤醒姿态 | `main/boards/common/board.h`、`main/application.cc` 共 2 个文件（新增 `Board::OnWakeWordDetected` 虚回调，默认空实现） | 与板型 `Esp550wBoard::OnWakeWordDetected` 配合 |
 | `time-sync.patch` | 统一 UTC + POSIX TZ 时区模型（SNTP 校时） | `main/ota.cc` 1 个文件（`server_time` 不再手工叠加 `timezone_offset`，由 `TimeSync` 设置的 TZ 负责本地显示） | 与板型 `time_sync.cc` 配合；不应用则该补丁仅在联网小智云端时出现双重时区偏移 |
+| `wifi-ap-ssid.patch` | 自定义配网热点名称 | `main/boards/common/wifi_board.{h,cc}` 共 2 个文件（新增 `GetSsidPrefix()` 虚函数，默认仍为 `Xiaozhi`） | 与板型 `Esp550wBoard::GetSsidPrefix()` 配合（返回 `MOSS-550W`，热点显示 `MOSS-550W-XXXX`） |
 
 ## 应用方法
 

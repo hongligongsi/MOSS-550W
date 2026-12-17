@@ -1,0 +1,27 @@
+diff --git a/main/boards/common/wifi_board.cc b/main/boards/common/wifi_board.cc
+index d7fa51d..eeccadb 100644
+--- a/main/boards/common/wifi_board.cc
++++ b/main/boards/common/wifi_board.cc
+@@ -55,7 +55,7 @@ void WifiBoard::StartNetwork() {
+
+     // Initialize WiFi manager
+     WifiManagerConfig config;
+-    config.ssid_prefix = "Xiaozhi";
++    config.ssid_prefix = GetSsidPrefix();  // 550W 扩展：板型可自定义配网热点前缀
+     config.language = Lang::CODE;
+     config.advanced_groups = MakeXiaozhiPortalSettings();
+
+diff --git a/main/boards/common/wifi_board.h b/main/boards/common/wifi_board.h
+index 7ee973c..105576c 100644
+--- a/main/boards/common/wifi_board.h
++++ b/main/boards/common/wifi_board.h
+@@ -14,6 +14,9 @@ protected:
+
+     virtual std::string GetBoardJson() override;
+
++    // 550W 扩展：配网热点 SSID 前缀（实际 SSID = <前缀>-<MAC后2字节>，默认 Xiaozhi，板型可覆盖）
++    virtual std::string GetSsidPrefix() const { return "Xiaozhi"; }
++
+     /**
+      * Handle network event (called from WiFi manager callbacks)
+      * @param event The network event type

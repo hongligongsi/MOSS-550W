@@ -63,6 +63,10 @@ public:
 
     // ---- Board 纯虚接口实现 ----
     virtual std::string GetBoardType() override { return ESP550W_BOARD_TYPE; }
+
+    // 配网热点前缀：手机搜到的热点为 MOSS-550W-XXXX（XXXX = MAC 后 2 字节）
+    // 依赖上游补丁 firmware_skeleton/patches/wifi-ap-ssid.patch（GetSsidPrefix 虚函数）
+    virtual std::string GetSsidPrefix() const override { return "MOSS-550W"; }
     virtual AudioCodec* GetAudioCodec() override;
     virtual Display* GetDisplay() override { return display_; }
     virtual Camera* GetCamera() override { return camera_; }
