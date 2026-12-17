@@ -93,6 +93,8 @@ esp_err_t SkyEyeStreamServer::Start(Ov2640Camera* camera, uint16_t port,
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = port;
+    // 控制套接字端口需全局唯一（默认 32768 留给配网组件，32769 给后台）
+    config.ctrl_port = ESP_HTTPD_DEF_CTRL_PORT + 2;
     config.max_uri_handlers = 4;
     config.stack_size = 8192;          // MJPEG 循环与字符串复制需要更大栈
     config.lru_purge_enable = true;    // 浏览器断开后尽快回收 socket

@@ -28,6 +28,8 @@
 #include "assets/lang_config.h"
 
 #include <esp_log.h>
+#include <esp_netif.h>
+#include <esp_event.h>
 #include <esp_adc/adc_oneshot.h>
 #include <driver/temperature_sensor.h>
 #include <esp_lcd_panel_vendor.h>
@@ -201,6 +203,15 @@ void Esp550wBoard::InitializeMcpTools() {
 // 后台服务失败只告警，不影响语音主流程（见 InitializeAdminServer）。
 // ---------------------------------------------------------------------------
 Esp550wBoard::Esp550wBoard() {
+    // 网络栈与事件循环必须先于任何 socket/事件注册启动：
+    //   esp_netif_init() 会拉起 lwIP tcpip 线程（幂等，重复调用无副作用）；
+    //   esp_event_loop_create_default() 已创建时返回 ESP_ERR_INVALID_STATE，忽略即可。
+    // 后续 WifiManager 初始化时两者都会安全跳过（它显式容忍 INVALID_STATE）。
+    // 否则后台 httpd_start() 建 socket 会触发 tcpip mbox 断言重启，
+    // TimeSync 的 IP_EVENT 注册也会因默认事件循环不存在而静默失败。
+    esp_netif_init();
+    esp_event_loop_create_default();
+
     // 启动先做板级配置校验（引脚冲突/灯链数量），失败只告警不阻断启动
     ValidateAndLogBoardConfig();
     // 时区/SNTP 配置先加载：OLED 时间、日志本地时间都依赖 TZ

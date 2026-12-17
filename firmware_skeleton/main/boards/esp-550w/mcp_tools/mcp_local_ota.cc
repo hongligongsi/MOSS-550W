@@ -554,6 +554,8 @@ esp_err_t OtaServerStart() {
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = 80;
+    // 控制套接字端口需全局唯一（32768 配网 / 32769 后台 / 32770 天眼）
+    cfg.ctrl_port = ESP_HTTPD_DEF_CTRL_PORT + 3;
     cfg.max_uri_handlers = 8;          // 4 条 URI + 预留
     cfg.stack_size = 6144;              // esp_ota_write 在回调内执行，栈要够
     cfg.recv_wait_timeout = 30;         // 上传大文件时延长等待（秒）

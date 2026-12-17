@@ -1461,6 +1461,10 @@ esp_err_t AdminServer::Start(uint16_t port) {
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = port;
+    // 控制套接字绑定 127.0.0.1:ctrl_port，每个 httpd 实例必须独占一个端口号。
+    // 默认 32768 留给配网组件（wifi_configuration_ap），否则配网时第二个实例会
+    // EADDRINUSE 并被其 ESP_ERROR_CHECK 直接 abort。
+    config.ctrl_port = ESP_HTTPD_DEF_CTRL_PORT + 1;
     config.uri_match_fn = httpd_uri_match_wildcard;
     config.max_uri_handlers = 36;   // 当前 30 条，留余量
     config.stack_size = 8192;
