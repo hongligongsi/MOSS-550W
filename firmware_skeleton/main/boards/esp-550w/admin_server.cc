@@ -408,6 +408,9 @@ esp_err_t HandleStatus(httpd_req_t* req) {
     bool psram_ok = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
     cJSON_AddBoolToObject(sys, "psram", psram_ok);
     cJSON_AddNumberToObject(sys, "heap_free_kb", esp_get_free_heap_size() / 1024);
+    // 堆总量（真实值）：供前端「堆内存环形小表」做 free/total 比例，不虚构分母。
+    // MALLOC_CAP_8BIT 覆盖内部 SRAM + PSRAM，与 esp_get_free_heap_size() 口径一致。
+    cJSON_AddNumberToObject(sys, "heap_total_kb", heap_caps_get_total_size(MALLOC_CAP_8BIT) / 1024);
     cJSON_AddNumberToObject(sys, "heap_min_kb", esp_get_minimum_free_heap_size() / 1024);
     cJSON_AddNumberToObject(sys, "psram_free_kb", heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
     cJSON_AddStringToObject(sys, "uptime", FormatUptime().c_str());

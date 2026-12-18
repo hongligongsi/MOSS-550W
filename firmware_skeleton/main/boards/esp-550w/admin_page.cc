@@ -317,6 +317,73 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   .power-readout .pv.warn{color:var(--amber);text-shadow:0 0 10px rgba(255,176,32,.35)}
   .power-readout .pv.bad{color:var(--red);text-shadow:0 0 10px rgba(255,59,59,.4)}
 
+  /* ============================================================
+     HUD 遥测仪表组二：Wi-Fi 雷达 / 双轴罗盘 / 运行·堆内存小环
+     与电量环共用设计令牌；半径固定，周长由 JS 用同一常量驱动。
+     所有数据只读 /api/status 已有字段，不虚构任何数值。
+     ============================================================ */
+  .hud-row{display:flex;align-items:center;gap:14px;margin-top:14px;flex-wrap:wrap}
+  /* ---- Wi-Fi 信号雷达：同心网格 + 旋转扫描扇 + 强度弧 ---- */
+  .radar{position:relative;width:110px;height:110px;flex:none}
+  .radar svg{width:100%;height:100%;overflow:visible}
+  .radar .rd-grid{fill:none;stroke:rgba(0,229,255,.13);stroke-width:1}
+  .radar .rd-cross{stroke:rgba(0,229,255,.10);stroke-width:1}
+  .radar .rd-sweep{
+    fill:rgba(0,229,255,.16);stroke:none;
+    transform-box:view-box;transform-origin:60px 60px;
+    animation:radarSweep 3.2s linear infinite;
+  }
+  .radar .rd-arc{
+    fill:none;stroke:var(--cyan);stroke-width:4;stroke-linecap:round;
+    stroke-dasharray:289.03;stroke-dashoffset:289.03;
+    transform-box:view-box;transform-origin:60px 60px;transform:rotate(-90deg);
+    filter:drop-shadow(0 0 5px rgba(0,229,255,.6));
+    transition:stroke-dashoffset .6s cubic-bezier(.2,.8,.2,1),stroke .3s;
+  }
+  .radar.mid .rd-arc{stroke:var(--amber);filter:drop-shadow(0 0 5px rgba(255,176,32,.6))}
+  .radar.weak .rd-arc{stroke:var(--red);filter:drop-shadow(0 0 6px rgba(255,59,59,.7))}
+  .radar .rd-core{position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;pointer-events:none}
+  .radar .rd-val{font-family:var(--mono);font-size:1.15rem;font-weight:700;line-height:1;
+    color:var(--ink);text-shadow:0 0 12px rgba(0,229,255,.5)}
+  .radar .rd-tag{font-family:var(--mono);font-size:.55rem;color:var(--cyan);letter-spacing:1px;margin-top:3px}
+  @keyframes radarSweep{to{transform:rotate(360deg)}}
+  /* ---- 云台双轴罗盘 ---- */
+  .compass-pair{display:flex;gap:12px;flex:none}
+  .compass{position:relative;width:96px;height:96px;flex:none}
+  .compass svg{width:100%;height:100%;overflow:visible}
+  .compass .cp-ring{fill:none;stroke:rgba(0,229,255,.14);stroke-width:1}
+  .compass .cp-tick{stroke:rgba(0,229,255,.22);stroke-width:1.2}
+  .compass .cp-tick.major{stroke:rgba(0,229,255,.5);stroke-width:1.8}
+  .compass .cp-needle{
+    transform-box:view-box;transform-origin:50px 50px;
+    transition:transform .5s cubic-bezier(.2,.8,.2,1);
+  }
+  .compass .cp-needle .blade{fill:var(--cyan);filter:drop-shadow(0 0 4px rgba(0,229,255,.7))}
+  .compass.v .cp-needle .blade{fill:var(--red);filter:drop-shadow(0 0 4px rgba(255,59,59,.7))}
+  .compass .cp-hub{fill:var(--bg);stroke:var(--cyan);stroke-width:1.5}
+  .compass .cp-core{position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:flex-end;padding-bottom:16px;pointer-events:none}
+  .compass .cp-val{font-family:var(--mono);font-size:.82rem;font-weight:700;color:var(--ink)}
+  .compass .cp-tag{font-family:var(--mono);font-size:.5rem;color:var(--ink-2);letter-spacing:1px}
+  /* ---- 运行时间 / 堆内存 双环小表 ---- */
+  .mini-gauges{display:flex;gap:12px;flex:none}
+  .mini-gauge{position:relative;width:70px;height:70px;flex:none}
+  .mini-gauge svg{width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
+  .mini-gauge .mg-track{fill:none;stroke:rgba(0,229,255,.10);stroke-width:6}
+  .mini-gauge .mg-arc{
+    fill:none;stroke:var(--cyan);stroke-width:6;stroke-linecap:round;
+    stroke-dasharray:163.36;stroke-dashoffset:163.36;
+    filter:drop-shadow(0 0 4px rgba(0,229,255,.6));
+    transition:stroke-dashoffset .6s cubic-bezier(.2,.8,.2,1),stroke .3s;
+  }
+  .mini-gauge.warn .mg-arc{stroke:var(--amber);filter:drop-shadow(0 0 4px rgba(255,176,32,.6))}
+  .mini-gauge.bad .mg-arc{stroke:var(--red);filter:drop-shadow(0 0 5px rgba(255,59,59,.7))}
+  .mini-gauge .mg-core{position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;pointer-events:none}
+  .mini-gauge .mg-val{font-family:var(--mono);font-size:.9rem;font-weight:700;line-height:1;color:var(--ink)}
+  .mini-gauge .mg-tag{font-family:var(--mono);font-size:.45rem;color:var(--ink-2);letter-spacing:.5px;margin-top:2px}
+
   /* ---- 控件 ---- */
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   button{
@@ -565,6 +632,50 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
         <div class="srow"><span class="slabel">空闲内存</span><span class="svalue" id="heap">—</span></div>
         <div class="srow"><span class="slabel">WiFi 信号</span><span class="svalue" id="rssi">—</span></div>
         <div class="srow"><span class="slabel">运行时间</span><span class="svalue" id="uptime">—</span></div>
+
+        <!-- HUD 遥测仪表：Wi-Fi 雷达（同心网格 + 旋转扫描扇 + 强度弧） -->
+        <div class="hud-row">
+          <div class="radar" id="wifiRadar" title="Wi-Fi 信号强度雷达">
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+              <line class="rd-cross" x1="60" y1="4" x2="60" y2="116"></line>
+              <line class="rd-cross" x1="4" y1="60" x2="116" y2="60"></line>
+              <circle class="rd-grid" cx="60" cy="60" r="52"></circle>
+              <circle class="rd-grid" cx="60" cy="60" r="38"></circle>
+              <circle class="rd-grid" cx="60" cy="60" r="24"></circle>
+              <!-- 扫描扇：60° 扇形，CSS 每 3.2 秒绕中心匀速转一圈 -->
+              <path class="rd-sweep" d="M60 60 L60 8 A52 52 0 0 1 105 34 Z"></path>
+              <circle class="rd-arc" cx="60" cy="60" r="46"></circle>
+            </svg>
+            <div class="rd-core">
+              <span class="rd-val" id="rssiVal">—</span>
+              <span class="rd-tag" id="rssiTag">SEARCHING</span>
+            </div>
+          </div>
+
+          <!-- 双环小表：运行时间环（当天进度）+ 堆内存环（free/total） -->
+          <div class="mini-gauges">
+            <div class="mini-gauge" id="uptimeGauge" title="累计运行时间">
+              <svg viewBox="0 0 70 70" aria-hidden="true">
+                <circle class="mg-track" cx="35" cy="35" r="26"></circle>
+                <circle class="mg-arc" cx="35" cy="35" r="26"></circle>
+              </svg>
+              <div class="mg-core">
+                <span class="mg-val" id="uptimeVal">—</span>
+                <span class="mg-tag">UP</span>
+              </div>
+            </div>
+            <div class="mini-gauge" id="heapGauge" title="空闲堆比例">
+              <svg viewBox="0 0 70 70" aria-hidden="true">
+                <circle class="mg-track" cx="35" cy="35" r="26"></circle>
+                <circle class="mg-arc" cx="35" cy="35" r="26"></circle>
+              </svg>
+              <div class="mg-core">
+                <span class="mg-val" id="heapVal">—</span>
+                <span class="mg-tag">HEAP</span>
+              </div>
+            </div>
+          </div>
+        </div>
         <div class="hint" id="sysTip">核心 — · 修订 —</div>
       </section>
     </div>
@@ -664,6 +775,39 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
         <div class="stats" style="margin-top:12px">
           <div class="stat"><div class="k">水平角度</div><div class="v" id="angH">—</div></div>
           <div class="stat"><div class="k">垂直角度</div><div class="v" id="angV">—</div></div>
+        </div>
+        <!-- HUD 双轴刻度罗盘：水平 360° / 垂直 ±90°，指针由 motor 角度驱动 -->
+        <div class="hud-row" style="margin-top:12px">
+          <div class="compass-pair">
+            <div class="compass" id="compassH" title="水平轴 0–360°">
+              <svg viewBox="0 0 100 100" aria-hidden="true">
+                <circle class="cp-ring" cx="50" cy="50" r="42"></circle>
+                <g class="cp-ticks" data-axis="h"></g>
+                <g class="cp-needle">
+                  <path class="blade" d="M50 13 L46 52 L50 46 L54 52 Z"></path>
+                </g>
+                <circle class="cp-hub" cx="50" cy="50" r="3.5"></circle>
+              </svg>
+              <div class="cp-core">
+                <span class="cp-val" id="compassHVal">—</span>
+                <span class="cp-tag">PAN 水平</span>
+              </div>
+            </div>
+            <div class="compass v" id="compassV" title="垂直轴 -90–90°">
+              <svg viewBox="0 0 100 100" aria-hidden="true">
+                <circle class="cp-ring" cx="50" cy="50" r="42"></circle>
+                <g class="cp-ticks" data-axis="v"></g>
+                <g class="cp-needle">
+                  <path class="blade" d="M50 13 L46 52 L50 46 L54 52 Z"></path>
+                </g>
+                <circle class="cp-hub" cx="50" cy="50" r="3.5"></circle>
+              </svg>
+              <div class="cp-core">
+                <span class="cp-val" id="compassVVal">—</span>
+                <span class="cp-tag">TILT 垂直</span>
+              </div>
+            </div>
+          </div>
         </div>
         <label for="motorAngle">旋转角度 <span id="angleVal">90°</span></label>
         <input type="range" id="motorAngle" min="1" max="360" step="1" value="90">
@@ -946,10 +1090,69 @@ async function poll(){
   statEl.className = 'pv'+(b.charging?' warn':'');
   $('batCell').textContent = mv>0?'3S Li-ion':'—';
 
+  // ---- HUD 遥测仪表：Wi-Fi 雷达 / 运行·堆内存双环 ----
+  // RSSI 是负 dBm（-30 强 .. -90 弱），后端以 0 表示未连接。
+  // 注意：不能用 rssi>0 判断连接——真实 RSSI 全是负数，须用 !==0。
+  const rssi=sy.wifi_rssi??0, rssiOn=rssi!==0;
+  const rPct=rssiOn ? Math.max(0,Math.min(1,(rssi+90)/60)) : 0;
+  const radar=$('wifiRadar');
+  radar.querySelector('.rd-arc').style.strokeDashoffset=(289.03*(1-rPct)).toFixed(2);
+  $('rssiVal').textContent = rssiOn ? rssi : '—';
+  $('rssiTag').textContent = !rssiOn ? '未连接' : (rPct>=.7?'信号极佳':rPct>=.45?'信号良好':'信号较弱');
+  radar.classList.toggle('mid', rssiOn && rPct<.45 && rPct>=.22);
+  radar.classList.toggle('weak', rssiOn && rPct<.22);
+
+  // uptime 字符串形如 "1d 2h 3m 4s"，解析出总小时；环按「距下次整天」的天内进度显示。
+  // 不虚构量程：一圈 = 24h，弧长 = (当日小时 % 24)/24；中心显示累计天数 d。
+  const upMatch=/(\d+)d\s+(\d+)h\s+(\d+)m\s+(\d+)s/.exec(sy.uptime||'');
+  if(upMatch){
+    const days=+upMatch[1], hours=+upMatch[2];
+    const dayFrac=((hours%24)+(+upMatch[3])/60)/24;
+    const ug=$('uptimeGauge');
+    ug.querySelector('.mg-arc').style.strokeDashoffset=(163.36*(1-dayFrac)).toFixed(2);
+    $('uptimeVal').textContent = days>0 ? days+'d' : hours+'h';
+  }
+  // 堆内存环：真实 free/total（后端 heap_total_kb），中心显示空闲占比整数。
+  const hFree=sy.heap_free_kb??0, hTotal=sy.heap_total_kb??0;
+  if(hTotal>0){
+    const hFrac=Math.max(0,Math.min(1,hFree/hTotal));
+    const hg=$('heapGauge');
+    hg.querySelector('.mg-arc').style.strokeDashoffset=(163.36*(1-hFrac)).toFixed(2);
+    $('heapVal').textContent=Math.round(hFrac*100)+'%';
+    hg.classList.toggle('warn', hFrac<.3 && hFrac>=.15);
+    hg.classList.toggle('bad', hFrac<.15);
+  }
+
   // 云台角度
   const m=s.motor||{};
   $('angH').textContent=(m.horizontal??0).toFixed(1)+'°';
   $('angV').textContent=(m.vertical??0).toFixed(1)+'°';
+
+  // ---- HUD 双轴罗盘：水平 360° / 垂直 ±90°，指针随电机角度旋转 ----
+  // 刻度环首次生成（水平 24 格每 15°、垂直 18 格每 10°，各 4 格一根主刻度）。
+  document.querySelectorAll('.cp-ticks').forEach(g=>{
+    if(g.childNodes.length) return;
+    const ns='http://www.w3.org/2000/svg';
+    const vertical=g.dataset.axis==='v', count=vertical?18:24;
+    const frag=document.createDocumentFragment();
+    for(let i=0;i<count;i++){
+      const major=(i%(count/4)===0), r1=major?35:37, r2=42;
+      const a=(i/count)*Math.PI*2 - Math.PI/2;
+      const ln=document.createElementNS(ns,'line');
+      ln.setAttribute('x1',(50+Math.cos(a)*r1).toFixed(2));
+      ln.setAttribute('y1',(50+Math.sin(a)*r1).toFixed(2));
+      ln.setAttribute('x2',(50+Math.cos(a)*r2).toFixed(2));
+      ln.setAttribute('y2',(50+Math.sin(a)*r2).toFixed(2));
+      ln.setAttribute('class', major?'cp-tick major':'cp-tick');
+      frag.appendChild(ln);
+    }
+    g.appendChild(frag);
+  });
+  const vAngle=Math.max(-90,Math.min(90, m.vertical??0));
+  $('compassH').querySelector('.cp-needle').style.transform='rotate('+((m.horizontal??0)%360).toFixed(2)+'deg)';
+  $('compassV').querySelector('.cp-needle').style.transform='rotate('+vAngle.toFixed(2)+'deg)';
+  $('compassHVal').textContent=(m.horizontal??0).toFixed(0)+'°';
+  $('compassVVal').textContent=vAngle.toFixed(0)+'°';
 
   // 天眼
   if(s.skyeye!==undefined){

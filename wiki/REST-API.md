@@ -73,6 +73,18 @@ Web 管理后台监听 `:8080`，所有控制接口使用 POST 和 JSON。
 
 后端未提供电流/功率字段，故仪表盘不显示瓦数，仅以电压 + 电量为真实数据源。
 
+`system` 对象字段（驱动后台的 Wi-Fi 雷达 / 运行·堆内存双环 HUD 仪表）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `wifi_rssi` | int | STA 信号强度 dBm；`0` 表示未连接。雷达按 -30(满)..-90(空) 映射弧长并分级着色 |
+| `uptime` | string | 累计运行时长 `"1d 2h 3m 4s"`；环表按距下次整天的天内进度显示，中心显示天数 |
+| `heap_free_kb` | int | 当前空闲堆 KB（含 PSRAM，与 `heap_total_kb` 同口径） |
+| `heap_total_kb` | int | 堆总量 KB（`MALLOC_CAP_8BIT`），作为 free/total 真实分母，供前端环形表使用 |
+| `heap_min_kb` | int | 历史最低空闲堆 KB |
+
+`motor` 对象的 `horizontal`（度，0–360）与 `vertical`（度，±90）驱动后台双轴刻度罗盘指针；`busy` / `horizontal_busy` / `vertical_busy` / `rpm` 为扩展字段，客户端可忽略。
+
 ## GET /api/wakeword
 
 返回当前唤醒词配置：
