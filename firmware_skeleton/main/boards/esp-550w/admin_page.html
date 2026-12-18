@@ -13,7 +13,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <title>MOSS 550W · 控制中枢</title>
 <style>
   /* ============================================================
@@ -62,18 +62,36 @@
   body::before{
     content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;
     background:
-      repeating-linear-gradient(0deg, rgba(0,229,255,.028) 0 1px, transparent 1px 44px),
-      repeating-linear-gradient(90deg, rgba(0,229,255,.028) 0 1px, transparent 1px 44px);
+      repeating-linear-gradient(0deg, rgba(0,229,255,.018) 0 1px, transparent 1px 52px),
+      repeating-linear-gradient(90deg, rgba(0,229,255,.018) 0 1px, transparent 1px 52px);
     -webkit-mask:linear-gradient(180deg,#000 0%,rgba(0,0,0,.5) 45%,rgba(0,0,0,.25) 100%);
     mask:linear-gradient(180deg,#000 0%,rgba(0,0,0,.5) 45%,rgba(0,0,0,.25) 100%);
   }
   /* 氛围层 2：CRT 扫描线（极淡，不干扰阅读） */
   body::after{
     content:"";position:fixed;inset:0;z-index:98;pointer-events:none;
-    background:repeating-linear-gradient(0deg, rgba(255,255,255,.014) 0 1px, transparent 1px 3px);
+    background:repeating-linear-gradient(0deg, rgba(255,255,255,.006) 0 1px, transparent 1px 4px);
   }
-  /* 护眼调暗模式：整体压暗，扫描线保持 */
-  body.dim header,body.dim .wrap{filter:brightness(.62) saturate(.9)}
+  /* 日间主题：沿用 MOSS 青色识别色，提升浅底下的文字与边界对比度。 */
+  body.light{
+    color-scheme:light;
+    --bg:#eaf1f6;--card:#f8fbfd;--card-2:#edf4f8;
+    --ink:#152533;--ink-2:#536a7d;--ink-3:#708496;
+    --line:rgba(0,104,126,.17);--line-2:rgba(0,130,153,.42);
+    --fill:rgba(0,159,183,.08);--fill-2:rgba(0,159,183,.14);
+    --cyan:#007f96;--green:#07845f;--amber:#9b6500;--gray:#788894;
+  }
+  body.light{background:radial-gradient(1000px 440px at 80% -10%,rgba(255,59,59,.07),transparent 62%),radial-gradient(900px 480px at 12% 8%,rgba(0,150,180,.10),transparent 60%),var(--bg)}
+  body.light::before{opacity:.34}
+  body.light::after{opacity:.12}
+  body.light header{background:rgba(242,248,251,.88)}
+  body.light header.compact{background:rgba(242,248,251,.76)}
+  body.light .card{box-shadow:0 8px 24px rgba(26,57,77,.10)}
+  body.light .connectbar,body.light .stat,body.light .seg,
+  body.light input:not([type="range"]):not([type="checkbox"]),body.light select,
+  body.light .section-nav button{background-color:rgba(255,255,255,.72);color:var(--ink)}
+  body.light .power-readout .pv{color:#00758a}
+  body.light #toast{background:rgba(248,252,254,.94);color:#006d83}
   .wrap{max-width:960px;margin:0 auto}
 
   /* ---- 顶部导航：MOSS 之眼 + 大标题，滚动收缩 ---- */
@@ -165,6 +183,19 @@
   }
   .icon-btn:hover{background:var(--fill-2);color:var(--cyan)}
   .icon-btn:active{transform:scale(.92)}
+  #dimBtn{
+    position:relative;overflow:hidden;width:46px;height:42px;border-radius:14px;
+    color:var(--ink);border:1px solid rgba(255,255,255,.28);
+    background:linear-gradient(145deg,rgba(255,255,255,.24),rgba(255,255,255,.06));
+    -webkit-backdrop-filter:blur(18px) saturate(1.5);backdrop-filter:blur(18px) saturate(1.5);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 5px 16px rgba(0,0,0,.20);
+  }
+  #dimBtn::before{content:"";position:absolute;inset:1px 1px 52%;border-radius:12px 12px 45% 45%;
+    background:linear-gradient(180deg,rgba(255,255,255,.34),rgba(255,255,255,0));pointer-events:none}
+  #dimBtn span{position:relative;z-index:1;font-size:1.1rem}
+  body.light #dimBtn{border-color:rgba(0,100,130,.22);color:#174257;
+    background:linear-gradient(145deg,rgba(255,255,255,.82),rgba(222,242,248,.40));
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 5px 16px rgba(38,91,112,.18)}
 
   /* ---- 连接栏：终端输入行 ---- */
   .connectbar{
@@ -195,6 +226,22 @@
     content:"";flex:1;height:1px;
     background:linear-gradient(90deg,var(--line-2),transparent 70%);
   }
+  .section-title{scroll-margin-top:100px}
+  .view-hidden{display:none!important}
+  .view-stage{display:grid;align-items:start}
+  .view-panel{grid-area:1 / 1;min-width:0}
+  .view-panel.inactive{visibility:hidden;pointer-events:none}
+  .section-nav{
+    display:flex;gap:8px;overflow-x:auto;overscroll-behavior-x:contain;
+    padding:2px 1px 8px;margin:0 0 8px;scrollbar-width:thin;
+  }
+  .section-nav button{
+    flex:none;display:inline-flex;align-items:center;min-height:38px;padding:0 13px;
+    border:1px solid var(--line);border-radius:3px;background:rgba(0,0,0,.24);
+    color:var(--ink-2);font:inherit;font-size:.78rem;white-space:nowrap;cursor:pointer;
+  }
+  .section-nav button:hover,.section-nav button:focus-visible{color:var(--cyan);border-color:var(--line-2);outline:none}
+  .section-nav button[aria-selected="true"]{color:var(--cyan);border-color:var(--line-2);background:var(--fill-2);box-shadow:inset 0 -2px 0 var(--cyan)}
 
   /* ---- 卡片：青色四角括号 HUD 框 ---- */
   /* 同行等高（grid 默认 stretch）+ 末尾元素沉底，消除内容少的卡片底部留白 */
@@ -211,6 +258,8 @@
   /* 说明/按钮沉底吸收等高产生的多余空间；!important 覆盖个别 hint 的 inline margin-top */
   .card > :last-child{margin-top:auto !important}
   .card:hover{border-color:rgba(0,229,255,.24)}
+  .card.status{order:-1;border-color:rgba(0,229,255,.30);box-shadow:0 0 0 1px rgba(0,229,255,.04),0 10px 30px rgba(0,0,0,.35)}
+  .card.status h3{font-size:.9rem}
   .card::before,.card::after{content:"";position:absolute;width:13px;height:13px;pointer-events:none}
   .card::before{top:-1px;left:-1px;border-top:2px solid var(--line-2);border-left:2px solid var(--line-2)}
   .card::after{bottom:-1px;right:-1px;border-bottom:2px solid var(--line-2);border-right:2px solid var(--line-2)}
@@ -314,75 +363,6 @@
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .power-readout .pv.warn{color:var(--amber);text-shadow:0 0 10px rgba(255,176,32,.35)}
   .power-readout .pv.bad{color:var(--red);text-shadow:0 0 10px rgba(255,59,59,.4)}
-
-  /* ============================================================
-     HUD 遥测仪表组二：Wi-Fi 雷达 / 双轴罗盘 / 运行·堆内存小环
-     与电量环共用设计令牌；半径固定，周长由 JS 用同一常量驱动。
-     所有数据只读 /api/status 已有字段，不虚构任何数值。
-     ============================================================ */
-  .hud-row{display:flex;align-items:center;gap:14px;margin-top:14px;flex-wrap:wrap}
-  /* ---- Wi-Fi 信号雷达：同心网格 + 旋转扫描扇 + 强度弧 ---- */
-  /* 尺寸收敛到 104 / 66，使 269px 窄卡内 radar + mini-gauges 能单行排布（104+14+142=260），
-     避免换行把仪表组撑成两行、连带拉高整组卡片。SVG 用 viewBox 等比缩放无需改。 */
-  .radar{position:relative;width:104px;height:104px;flex:none}
-  .radar svg{width:100%;height:100%;overflow:visible}
-  .radar .rd-grid{fill:none;stroke:rgba(0,229,255,.13);stroke-width:1}
-  .radar .rd-cross{stroke:rgba(0,229,255,.10);stroke-width:1}
-  .radar .rd-sweep{
-    fill:rgba(0,229,255,.16);stroke:none;
-    transform-box:view-box;transform-origin:60px 60px;
-    animation:radarSweep 3.2s linear infinite;
-  }
-  .radar .rd-arc{
-    fill:none;stroke:var(--cyan);stroke-width:4;stroke-linecap:round;
-    stroke-dasharray:289.03;stroke-dashoffset:289.03;
-    transform-box:view-box;transform-origin:60px 60px;transform:rotate(-90deg);
-    filter:drop-shadow(0 0 5px rgba(0,229,255,.6));
-    transition:stroke-dashoffset .6s cubic-bezier(.2,.8,.2,1),stroke .3s;
-  }
-  .radar.mid .rd-arc{stroke:var(--amber);filter:drop-shadow(0 0 5px rgba(255,176,32,.6))}
-  .radar.weak .rd-arc{stroke:var(--red);filter:drop-shadow(0 0 6px rgba(255,59,59,.7))}
-  .radar .rd-core{position:absolute;inset:0;display:flex;flex-direction:column;
-    align-items:center;justify-content:center;pointer-events:none}
-  .radar .rd-val{font-family:var(--mono);font-size:1.15rem;font-weight:700;line-height:1;
-    color:var(--ink);text-shadow:0 0 12px rgba(0,229,255,.5)}
-  .radar .rd-tag{font-family:var(--mono);font-size:.55rem;color:var(--cyan);letter-spacing:1px;margin-top:3px}
-  @keyframes radarSweep{to{transform:rotate(360deg)}}
-  /* ---- 云台双轴罗盘 ---- */
-  .compass-pair{display:flex;gap:12px;flex:none}
-  .compass{position:relative;width:96px;height:96px;flex:none}
-  .compass svg{width:100%;height:100%;overflow:visible}
-  .compass .cp-ring{fill:none;stroke:rgba(0,229,255,.14);stroke-width:1}
-  .compass .cp-tick{stroke:rgba(0,229,255,.22);stroke-width:1.2}
-  .compass .cp-tick.major{stroke:rgba(0,229,255,.5);stroke-width:1.8}
-  .compass .cp-needle{
-    transform-box:view-box;transform-origin:50px 50px;
-    transition:transform .5s cubic-bezier(.2,.8,.2,1);
-  }
-  .compass .cp-needle .blade{fill:var(--cyan);filter:drop-shadow(0 0 4px rgba(0,229,255,.7))}
-  .compass.v .cp-needle .blade{fill:var(--red);filter:drop-shadow(0 0 4px rgba(255,59,59,.7))}
-  .compass .cp-hub{fill:var(--bg);stroke:var(--cyan);stroke-width:1.5}
-  .compass .cp-core{position:absolute;inset:0;display:flex;flex-direction:column;
-    align-items:center;justify-content:flex-end;padding-bottom:16px;pointer-events:none}
-  .compass .cp-val{font-family:var(--mono);font-size:.82rem;font-weight:700;color:var(--ink)}
-  .compass .cp-tag{font-family:var(--mono);font-size:.5rem;color:var(--ink-2);letter-spacing:1px}
-  /* ---- 运行时间 / 堆内存 双环小表 ---- */
-  .mini-gauges{display:flex;gap:10px;flex:none}
-  .mini-gauge{position:relative;width:66px;height:66px;flex:none}
-  .mini-gauge svg{width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
-  .mini-gauge .mg-track{fill:none;stroke:rgba(0,229,255,.10);stroke-width:6}
-  .mini-gauge .mg-arc{
-    fill:none;stroke:var(--cyan);stroke-width:6;stroke-linecap:round;
-    stroke-dasharray:163.36;stroke-dashoffset:163.36;
-    filter:drop-shadow(0 0 4px rgba(0,229,255,.6));
-    transition:stroke-dashoffset .6s cubic-bezier(.2,.8,.2,1),stroke .3s;
-  }
-  .mini-gauge.warn .mg-arc{stroke:var(--amber);filter:drop-shadow(0 0 4px rgba(255,176,32,.6))}
-  .mini-gauge.bad .mg-arc{stroke:var(--red);filter:drop-shadow(0 0 5px rgba(255,59,59,.7))}
-  .mini-gauge .mg-core{position:absolute;inset:0;display:flex;flex-direction:column;
-    align-items:center;justify-content:center;pointer-events:none}
-  .mini-gauge .mg-val{font-family:var(--mono);font-size:.9rem;font-weight:700;line-height:1;color:var(--ink)}
-  .mini-gauge .mg-tag{font-family:var(--mono);font-size:.45rem;color:var(--ink-2);letter-spacing:.5px;margin-top:2px}
 
   /* ---- 控件 ---- */
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
@@ -512,12 +492,10 @@
 
   /* ---- 系统维护卡：独占整行并横向排布，消除孤儿卡右侧空白 ---- */
   .card.maintenance{grid-column:1/-1}
+  .view-panel[data-view-panel="maintenance"] .card:not(.maintenance){grid-column:1/-1}
   .maint-body{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap}
   .maint-body > .row{flex:1 1 260px;margin-top:0;min-width:0}
   .maint-body > .hint{flex:2 1 300px;margin-top:0;min-width:0}
-
-  /* 仪表组在宽容器里均匀分布，不把空白全挤到右侧 */
-  .hud-row{justify-content:space-between}
 
   /* 开关 */
   .switch{position:relative;display:inline-block;width:46px;height:28px;flex:none;margin:0}
@@ -596,7 +574,8 @@
     .seg button{padding:10px 4px}
   }
   @media (prefers-reduced-motion:reduce){
-    *{animation:none!important;transition:none!important}
+    *{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+    body::before,body::after{display:none}
   }
 </style>
 </head>
@@ -611,7 +590,7 @@
       </div>
       <div class="head-actions">
         <span class="pill" id="connBadge"><span class="dot"></span><span id="connLabel">在线</span></span>
-        <button class="icon-btn" id="dimBtn" title="护眼调暗" aria-label="护眼调暗">◑</button>
+        <button class="icon-btn" id="dimBtn" title="切换到日间模式" aria-label="切换到日间模式" aria-pressed="false"><span aria-hidden="true">☀</span></button>
       </div>
     </div>
   </header>
@@ -625,8 +604,23 @@
       <button class="primary" id="connectBtn">连接</button>
     </div>
 
+    <nav class="section-nav" aria-label="页面视图" role="tablist">
+      <button type="button" role="tab" data-view="overview" aria-selected="true">概览</button>
+      <button type="button" role="tab" data-view="camera" aria-selected="false">天眼摄像头</button>
+      <button type="button" role="tab" data-view="voice" aria-selected="false">语音唤醒</button>
+      <button type="button" role="tab" data-view="tracking" aria-selected="false">人形追踪</button>
+      <button type="button" role="tab" data-view="lighting" aria-selected="false">灯光控制</button>
+      <button type="button" role="tab" data-view="gimbal" aria-selected="false">云台调整</button>
+      <button type="button" role="tab" data-view="time" aria-selected="false">时间校准</button>
+      <button type="button" role="tab" data-view="display" aria-selected="false">OLED 屏幕</button>
+      <button type="button" role="tab" data-view="home" aria-selected="false">智能家居</button>
+      <button type="button" role="tab" data-view="maintenance" aria-selected="false">系统维护</button>
+    </nav>
+
     <!-- ============ 01 概览 ============ -->
-    <h2 class="section-title"><span class="no">01 /</span><span class="cn">概览</span>OVERVIEW</h2>
+    <div class="view-stage">
+    <section class="view-panel" data-view-panel="overview">
+    <h2 class="section-title" data-view-heading="overview" id="overview"><span class="no">01 /</span><span class="cn">概览</span>OVERVIEW</h2>
     <div class="grid">
       <!-- 天眼置顶：打开后台第一眼就是实时画面。
            原本和天眼挤在一张卡里的「重启设备」已拆到「04 系统」组末尾，
@@ -691,64 +685,26 @@
 
       <section class="card">
         <h3><span class="ico">⌘</span> 系统与版本 SYSTEM</h3>
+        <div class="srow"><span class="slabel">芯片</span><span class="svalue" id="chip">—</span></div>
+        <div class="srow"><span class="slabel">存储空间</span><span class="svalue" id="flashInfo">—</span></div>
+        <div class="srow"><span class="slabel">运行内存</span><span class="svalue" id="psramInfo">—</span></div>
+        <div class="srow"><span class="slabel">运行时间</span><span class="svalue" id="uptime">—</span></div>
         <div class="srow"><span class="slabel">固件版本</span><span class="svalue" id="fwVer">—</span></div>
         <div class="srow"><span class="slabel">硬件版本</span><span class="svalue" id="hwVer">—</span></div>
-        <div class="srow"><span class="slabel">芯片</span><span class="svalue" id="chip">—</span></div>
+        <div class="srow"><span class="slabel">空闲堆内存</span><span class="svalue" id="heap">—</span></div>
+        <div class="srow"><span class="slabel">最低堆内存</span><span class="svalue" id="minHeap">—</span></div>
         <div class="srow"><span class="slabel">SDK 版本</span><span class="svalue" id="idfVer">—</span></div>
-        <div class="srow"><span class="slabel">Flash / PSRAM</span><span class="svalue" id="memInfo">—</span></div>
-        <div class="srow"><span class="slabel">空闲内存</span><span class="svalue" id="heap">—</span></div>
+        <div class="srow"><span class="slabel">硬件修订版本</span><span class="svalue" id="chipRevision">—</span></div>
         <div class="srow"><span class="slabel">WiFi 信号</span><span class="svalue" id="rssi">—</span></div>
-        <div class="srow"><span class="slabel">运行时间</span><span class="svalue" id="uptime">—</span></div>
+        <div class="srow"><span class="slabel">CPU 核心数</span><span class="svalue" id="cpuCores">—</span></div>
 
-        <!-- HUD 遥测仪表：Wi-Fi 雷达（同心网格 + 旋转扫描扇 + 强度弧） -->
-        <div class="hud-row">
-          <div class="radar" id="wifiRadar" title="Wi-Fi 信号强度雷达">
-            <svg viewBox="0 0 120 120" aria-hidden="true">
-              <line class="rd-cross" x1="60" y1="4" x2="60" y2="116"></line>
-              <line class="rd-cross" x1="4" y1="60" x2="116" y2="60"></line>
-              <circle class="rd-grid" cx="60" cy="60" r="52"></circle>
-              <circle class="rd-grid" cx="60" cy="60" r="38"></circle>
-              <circle class="rd-grid" cx="60" cy="60" r="24"></circle>
-              <!-- 扫描扇：60° 扇形，CSS 每 3.2 秒绕中心匀速转一圈 -->
-              <path class="rd-sweep" d="M60 60 L60 8 A52 52 0 0 1 105 34 Z"></path>
-              <circle class="rd-arc" cx="60" cy="60" r="46"></circle>
-            </svg>
-            <div class="rd-core">
-              <span class="rd-val" id="rssiVal">—</span>
-              <span class="rd-tag" id="rssiTag">SEARCHING</span>
-            </div>
-          </div>
-
-          <!-- 双环小表：运行时间环（当天进度）+ 堆内存环（free/total） -->
-          <div class="mini-gauges">
-            <div class="mini-gauge" id="uptimeGauge" title="累计运行时间">
-              <svg viewBox="0 0 70 70" aria-hidden="true">
-                <circle class="mg-track" cx="35" cy="35" r="26"></circle>
-                <circle class="mg-arc" cx="35" cy="35" r="26"></circle>
-              </svg>
-              <div class="mg-core">
-                <span class="mg-val" id="uptimeVal">—</span>
-                <span class="mg-tag">UP</span>
-              </div>
-            </div>
-            <div class="mini-gauge" id="heapGauge" title="空闲堆比例">
-              <svg viewBox="0 0 70 70" aria-hidden="true">
-                <circle class="mg-track" cx="35" cy="35" r="26"></circle>
-                <circle class="mg-arc" cx="35" cy="35" r="26"></circle>
-              </svg>
-              <div class="mg-core">
-                <span class="mg-val" id="heapVal">—</span>
-                <span class="mg-tag">HEAP</span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="hint" id="sysTip">核心 — · 修订 —</div>
       </section>
     </div>
 
     <!-- ============ 02 智能 ============ -->
-    <h2 class="section-title"><span class="no">02 /</span><span class="cn">识别</span>RECOGNITION</h2>
+    </section>
+    <section class="view-panel inactive" data-view-panel="voice" aria-hidden="true" inert>
+    <h2 class="section-title" data-view-heading="voice" id="voiceView"><span class="no">03 /</span><span class="cn">语音唤醒</span>WAKE WORD</h2>
     <div class="grid">
       <section class="card">
         <h3><span class="ico">◉</span> 唤醒词 WAKE-WORD</h3>
@@ -776,11 +732,11 @@
           <button class="primary wide" id="trackStart">开启追踪</button>
           <button class="wide" id="trackStop">关闭追踪</button>
         </div>
-        <label for="trackKp">比例 Kp（1/s） <span id="trackKpVal">1.50</span></label>
+        <label for="trackKp">比例系数 <span id="trackKpVal">1.50</span></label>
         <input type="range" id="trackKp" min="0.1" max="5" step="0.05" value="1.5">
-        <label for="trackKi">积分 Ki（1/s²） <span id="trackKiVal">0.15</span></label>
+        <label for="trackKi">积分系数 <span id="trackKiVal">0.15</span></label>
         <input type="range" id="trackKi" min="0" max="1" step="0.01" value="0.15">
-        <label for="trackKd">微分 Kd（s） <span id="trackKdVal">0.12</span></label>
+        <label for="trackKd">微分系数 <span id="trackKdVal">0.12</span></label>
         <input type="range" id="trackKd" min="0" max="1" step="0.01" value="0.12">
         <div class="srow">
           <span class="slabel">垂直轴跟随</span>
@@ -795,10 +751,12 @@
     </div>
 
     <!-- ============ 03 控制 ============ -->
-    <h2 class="section-title"><span class="no">03 /</span><span class="cn">控制</span>CONTROL</h2>
+    </section>
+    <section class="view-panel inactive" data-view-panel="lighting" aria-hidden="true" inert>
+    <h2 class="section-title" data-view-heading="lighting" id="lightingView"><span class="no">05 /</span><span class="cn">灯光控制</span>LIGHTING</h2>
     <div class="grid">
       <section class="card">
-        <h3><span class="ico">✳</span> 灯效 LIGHTING</h3>
+        <h3><span class="ico">✳</span> 灯光控制 LIGHTING</h3>
         <label>灯链</label>
         <div class="seg" id="ledChainBtns">
           <button data-t="main" class="on">主灯链 48·×2</button>
@@ -832,7 +790,7 @@
       </section>
 
       <section class="card">
-        <h3><span class="ico">✥</span> 云台姿态 GIMBAL</h3>
+        <h3><span class="ico">✥</span> 云台调整 GIMBAL</h3>
         <label>电机轴</label>
         <div class="seg" id="axisBtns">
           <button data-a="h" class="on">水平</button>
@@ -842,39 +800,6 @@
         <div class="stats" style="margin-top:12px">
           <div class="stat"><div class="k">水平角度</div><div class="v" id="angH">—</div></div>
           <div class="stat"><div class="k">垂直角度</div><div class="v" id="angV">—</div></div>
-        </div>
-        <!-- HUD 双轴刻度罗盘：水平 360° / 垂直 ±90°，指针由 motor 角度驱动 -->
-        <div class="hud-row" style="margin-top:12px">
-          <div class="compass-pair">
-            <div class="compass" id="compassH" title="水平轴 0–360°">
-              <svg viewBox="0 0 100 100" aria-hidden="true">
-                <circle class="cp-ring" cx="50" cy="50" r="42"></circle>
-                <g class="cp-ticks" data-axis="h"></g>
-                <g class="cp-needle">
-                  <path class="blade" d="M50 13 L46 52 L50 46 L54 52 Z"></path>
-                </g>
-                <circle class="cp-hub" cx="50" cy="50" r="3.5"></circle>
-              </svg>
-              <div class="cp-core">
-                <span class="cp-val" id="compassHVal">—</span>
-                <span class="cp-tag">PAN 水平</span>
-              </div>
-            </div>
-            <div class="compass v" id="compassV" title="垂直轴 -90–90°">
-              <svg viewBox="0 0 100 100" aria-hidden="true">
-                <circle class="cp-ring" cx="50" cy="50" r="42"></circle>
-                <g class="cp-ticks" data-axis="v"></g>
-                <g class="cp-needle">
-                  <path class="blade" d="M50 13 L46 52 L50 46 L54 52 Z"></path>
-                </g>
-                <circle class="cp-hub" cx="50" cy="50" r="3.5"></circle>
-              </svg>
-              <div class="cp-core">
-                <span class="cp-val" id="compassVVal">—</span>
-                <span class="cp-tag">TILT 垂直</span>
-              </div>
-            </div>
-          </div>
         </div>
         <label for="motorAngle">旋转角度 <span id="angleVal">90°</span></label>
         <input type="range" id="motorAngle" min="1" max="360" step="1" value="90">
@@ -893,7 +818,9 @@
     </div>
 
     <!-- ============ 04 视觉与系统 ============ -->
-    <h2 class="section-title"><span class="no">04 /</span><span class="cn">视觉与系统</span>VISION &amp; SYSTEM</h2>
+    </section>
+    <section class="view-panel inactive" data-view-panel="time" aria-hidden="true" inert>
+    <h2 class="section-title" data-view-heading="time" id="timeView"><span class="no">07 /</span><span class="cn">时间校准</span>TIME</h2>
     <div class="grid">
       <section class="card">
         <h3><span class="ico">◷</span> 时间校准 TIME</h3>
@@ -969,25 +896,81 @@
       </section>
     </div>
 
+    </section>
+    <section class="view-panel inactive" data-view-panel="camera" aria-hidden="true" inert>
+      <h2 class="section-title"><span class="no">02 /</span><span class="cn">天眼摄像头</span>SKY-EYE CAMERA</h2>
+      <div class="grid"></div>
+    </section>
+    <section class="view-panel inactive" data-view-panel="display" aria-hidden="true" inert>
+      <h2 class="section-title"><span class="no">08 /</span><span class="cn">OLED 屏幕</span>DISPLAY</h2>
+      <div class="grid"></div>
+    </section>
+    <section class="view-panel inactive" data-view-panel="tracking" aria-hidden="true" inert>
+      <h2 class="section-title"><span class="no">04 /</span><span class="cn">人形追踪</span>TRACKING</h2>
+      <div class="grid"></div>
+    </section>
+    <section class="view-panel inactive" data-view-panel="gimbal" aria-hidden="true" inert>
+      <h2 class="section-title"><span class="no">06 /</span><span class="cn">云台调整</span>GIMBAL</h2>
+      <div class="grid"></div>
+    </section>
+    <section class="view-panel inactive" data-view-panel="home" aria-hidden="true" inert>
+      <h2 class="section-title"><span class="no">09 /</span><span class="cn">智能家居</span>HOME ASSISTANT</h2>
+      <div class="grid"></div>
+    </section>
+    <section class="view-panel inactive" data-view-panel="maintenance" aria-hidden="true" inert>
+      <h2 class="section-title"><span class="no">10 /</span><span class="cn">系统维护</span>MAINTENANCE</h2>
+      <div class="grid"></div>
+    </section>
+    </div>
     <div class="foot">MOSS 550W · QUANTUM-CLASS TERMINAL · 复刻调试后台 · 仅供学习交流</div>
   </div>
   <div id="toast"></div>
 
 <script>
 const $ = id => document.getElementById(id);
+// 将原有设备功能卡拆入独立视图；卡片 DOM id 保持原样，现有事件绑定继续有效。
+[
+  ['天眼 SKY-EYE','camera'],['人形追踪','tracking'],['云台调整','gimbal'],
+  ['OLED 屏幕','display'],['HOME ASSISTANT','home'],
+  ['系统与版本','maintenance'],['系统维护','maintenance']
+].forEach(([title,view])=>{
+  const card=[...document.querySelectorAll('.view-panel .card')]
+    .find(el=>el.querySelector('h3')?.textContent.includes(title));
+  const target=document.querySelector(`[data-view-panel="${view}"] .grid`);
+  if(card&&target) target.appendChild(card);
+});
+document.querySelector('.section-nav').addEventListener('click',e=>{
+  const tab=e.target.closest('[data-view]');
+  if(!tab)return;
+  const view=tab.dataset.view;
+  document.querySelectorAll('.section-nav [data-view]').forEach(b=>b.setAttribute('aria-selected',String(b===tab)));
+  document.querySelectorAll('[data-view-panel]').forEach(panel=>{
+    const inactive=panel.dataset.viewPanel!==view;
+    panel.classList.toggle('inactive',inactive);
+    panel.toggleAttribute('inert',inactive);
+    panel.setAttribute('aria-hidden',String(inactive));
+  });
+});
 let effect='auto', axis='h', dir=1, red=0, ledTouched=0;
 let ledTarget='main', ledState=null;
 let miscLoaded=false, orient=0, timeTouched=0, mqttLoaded=false, displayInfo=null;
 
-// ---- 护眼调暗模式（MOSS 界面恒为深色，只提供整体压暗） ----
-const DIM_KEY = 'moss550w.dim';
-function applyDim(on){
-  document.body.classList.toggle('dim', on);
-  localStorage.setItem(DIM_KEY, on ? '1' : '0');
-  $('dimBtn').textContent = on ? '☀' : '◑';
+// ---- 日夜主题切换 ----
+const THEME_KEY = 'moss550w.theme';
+function applyTheme(theme){
+  const isLight=theme==='light';
+  document.body.classList.toggle('light',isLight);
+  const btn=$('dimBtn');
+  btn.querySelector('span').textContent=isLight?'☾':'☀';
+  btn.title=isLight?'切换到夜间模式':'切换到日间模式';
+  btn.setAttribute('aria-label',btn.title);
+  btn.setAttribute('aria-pressed',String(isLight));
+  try{localStorage.setItem(THEME_KEY,isLight?'light':'dark')}catch(e){}
 }
-$('dimBtn').onclick = () => applyDim(!document.body.classList.contains('dim'));
-applyDim(localStorage.getItem(DIM_KEY) === '1');
+$('dimBtn').onclick=()=>applyTheme(document.body.classList.contains('light')?'dark':'light');
+let savedTheme='dark';
+try{savedTheme=localStorage.getItem(THEME_KEY)||'dark'}catch(e){}
+applyTheme(savedTheme);
 
 // ---- MOSS 之眼：随设备状态切换 ----
 // idle=慢转 · busy=快转（聆听/说话/播报） · sky=天眼推流强红光 · off=离线熄灭
@@ -1118,13 +1101,14 @@ async function poll(){
   $('hwVer').textContent = v.hardware||'—';
   $('chip').textContent = sy.chip||'—';
   $('idfVer').textContent = v.idf||'—';
-  $('memInfo').textContent = (sy.flash_mb?(sy.flash_mb+' MB'):'—')+' / '+
-    (sy.psram?((sy.psram_free_kb??0)+' KB'):'无');
+  $('flashInfo').textContent = sy.flash_mb ? (sy.flash_mb+' MB') : '—';
+  $('psramInfo').textContent = sy.psram ? ('可用 '+(sy.psram_free_kb??0)+' KB') : '无 PSRAM';
+  $('cpuCores').textContent = sy.cores ?? '—';
+  $('chipRevision').textContent = sy.chip_revision ?? '—';
   $('heap').textContent = (sy.heap_free_kb??0)+' KB';
   $('uptime').textContent = sy.uptime||'—';
   $('rssi').textContent = sy.wifi_rssi ? (sy.wifi_rssi+' dBm') : '未连接';
-  $('sysTip').textContent = '核心 '+sy.cores+' · 修订 '+sy.chip_revision+
-    ' · 最小堆 '+(sy.heap_min_kb??0)+' KB';
+  $('minHeap').textContent = (sy.heap_min_kb??0)+' KB';
 
   // ---- 功耗电量圆形仪表盘 ----
   // 数据来自 /api/status 的 battery{level,charging,discharging,mv}；无电流字段，
@@ -1168,69 +1152,10 @@ async function poll(){
   statEl.className = 'pv'+(b.charging?' warn':'');
   $('batCell').textContent = mv>0?'3S Li-ion':'—';
 
-  // ---- HUD 遥测仪表：Wi-Fi 雷达 / 运行·堆内存双环 ----
-  // RSSI 是负 dBm（-30 强 .. -90 弱），后端以 0 表示未连接。
-  // 注意：不能用 rssi>0 判断连接——真实 RSSI 全是负数，须用 !==0。
-  const rssi=sy.wifi_rssi??0, rssiOn=rssi!==0;
-  const rPct=rssiOn ? Math.max(0,Math.min(1,(rssi+90)/60)) : 0;
-  const radar=$('wifiRadar');
-  radar.querySelector('.rd-arc').style.strokeDashoffset=(289.03*(1-rPct)).toFixed(2);
-  $('rssiVal').textContent = rssiOn ? rssi : '—';
-  $('rssiTag').textContent = !rssiOn ? '未连接' : (rPct>=.7?'信号极佳':rPct>=.45?'信号良好':'信号较弱');
-  radar.classList.toggle('mid', rssiOn && rPct<.45 && rPct>=.22);
-  radar.classList.toggle('weak', rssiOn && rPct<.22);
-
-  // uptime 字符串形如 "1d 2h 3m 4s"，解析出总小时；环按「距下次整天」的天内进度显示。
-  // 不虚构量程：一圈 = 24h，弧长 = (当日小时 % 24)/24；中心显示累计天数 d。
-  const upMatch=/(\d+)d\s+(\d+)h\s+(\d+)m\s+(\d+)s/.exec(sy.uptime||'');
-  if(upMatch){
-    const days=+upMatch[1], hours=+upMatch[2];
-    const dayFrac=((hours%24)+(+upMatch[3])/60)/24;
-    const ug=$('uptimeGauge');
-    ug.querySelector('.mg-arc').style.strokeDashoffset=(163.36*(1-dayFrac)).toFixed(2);
-    $('uptimeVal').textContent = days>0 ? days+'d' : hours+'h';
-  }
-  // 堆内存环：真实 free/total（后端 heap_total_kb），中心显示空闲占比整数。
-  const hFree=sy.heap_free_kb??0, hTotal=sy.heap_total_kb??0;
-  if(hTotal>0){
-    const hFrac=Math.max(0,Math.min(1,hFree/hTotal));
-    const hg=$('heapGauge');
-    hg.querySelector('.mg-arc').style.strokeDashoffset=(163.36*(1-hFrac)).toFixed(2);
-    $('heapVal').textContent=Math.round(hFrac*100)+'%';
-    hg.classList.toggle('warn', hFrac<.3 && hFrac>=.15);
-    hg.classList.toggle('bad', hFrac<.15);
-  }
-
   // 云台角度
   const m=s.motor||{};
   $('angH').textContent=(m.horizontal??0).toFixed(1)+'°';
   $('angV').textContent=(m.vertical??0).toFixed(1)+'°';
-
-  // ---- HUD 双轴罗盘：水平 360° / 垂直 ±90°，指针随电机角度旋转 ----
-  // 刻度环首次生成（水平 24 格每 15°、垂直 18 格每 10°，各 4 格一根主刻度）。
-  document.querySelectorAll('.cp-ticks').forEach(g=>{
-    if(g.childNodes.length) return;
-    const ns='http://www.w3.org/2000/svg';
-    const vertical=g.dataset.axis==='v', count=vertical?18:24;
-    const frag=document.createDocumentFragment();
-    for(let i=0;i<count;i++){
-      const major=(i%(count/4)===0), r1=major?35:37, r2=42;
-      const a=(i/count)*Math.PI*2 - Math.PI/2;
-      const ln=document.createElementNS(ns,'line');
-      ln.setAttribute('x1',(50+Math.cos(a)*r1).toFixed(2));
-      ln.setAttribute('y1',(50+Math.sin(a)*r1).toFixed(2));
-      ln.setAttribute('x2',(50+Math.cos(a)*r2).toFixed(2));
-      ln.setAttribute('y2',(50+Math.sin(a)*r2).toFixed(2));
-      ln.setAttribute('class', major?'cp-tick major':'cp-tick');
-      frag.appendChild(ln);
-    }
-    g.appendChild(frag);
-  });
-  const vAngle=Math.max(-90,Math.min(90, m.vertical??0));
-  $('compassH').querySelector('.cp-needle').style.transform='rotate('+((m.horizontal??0)%360).toFixed(2)+'deg)';
-  $('compassV').querySelector('.cp-needle').style.transform='rotate('+vAngle.toFixed(2)+'deg)';
-  $('compassHVal').textContent=(m.horizontal??0).toFixed(0)+'°';
-  $('compassVVal').textContent=vAngle.toFixed(0)+'°';
 
   // 天眼
   if(s.skyeye!==undefined){
