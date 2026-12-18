@@ -75,24 +75,55 @@ constexpr const char* kOtaHtml = R"OTA_HTML(<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MOSS 550W · 本地 OTA</title>
 <style>
-:root{color-scheme:dark}*{box-sizing:border-box}
-body{margin:0;background:#0a0f1a;color:#e2e8f0;font:14px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px}
-.box{background:#111827;border:1px solid rgba(0,200,255,.2);border-radius:16px;padding:28px;max-width:420px;width:100%;box-shadow:0 8px 32px rgba(0,0,0,.3)}
-h1{font-size:20px;margin:0 0 4px;color:#00c8ff}
-.sub{color:#94a3b8;font-size:12px;margin-bottom:20px}
-.info{background:rgba(0,200,255,.08);border:1px solid rgba(0,200,255,.15);border-radius:10px;padding:14px;margin-bottom:16px;font-size:12px;line-height:1.6}
+/* MOSS 550W HUD 风：深空黑底 + 天眼红标题 + 荧光青交互，与设备后台/配网页同一视觉语言。
+   仅替换样式；下方 DOM id 与上传/回滚脚本保持原样，避免功能回归。 */
+:root{color-scheme:dark;
+  --bg:#04070d;--card:#0a111b;--card-2:#0c1522;
+  --ink:#d9e6f2;--ink-2:#7f93a8;--ink-3:#43566a;
+  --line:rgba(0,229,255,.15);--line-2:rgba(0,229,255,.34);
+  --red:#ff3b3b;--cyan:#00e5ff;--green:#2ee6a8;
+  --mono:ui-monospace,"SF Mono",Consolas,"Courier New",monospace}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:14px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  min-height:100vh;display:grid;place-items:center;padding:24px;
+  background:
+    repeating-linear-gradient(0deg,rgba(0,229,255,.025) 0 1px,transparent 1px 40px),
+    repeating-linear-gradient(90deg,rgba(0,229,255,.025) 0 1px,transparent 1px 40px),
+    radial-gradient(900px 420px at 80% -10%,rgba(255,59,59,.08),transparent 60%),
+    radial-gradient(700px 380px at 10% 12%,rgba(0,229,255,.06),transparent 60%),
+    var(--bg)}
+/* 卡面四角 HUD 括号，呼应后台卡片 */
+.box{position:relative;background:linear-gradient(180deg,var(--card),var(--card-2));
+  border:1px solid var(--line);border-radius:4px;padding:28px;max-width:420px;width:100%;
+  box-shadow:0 0 0 1px rgba(0,0,0,.3),0 10px 30px rgba(0,0,0,.4)}
+.box::before,.box::after{content:"";position:absolute;width:13px;height:13px;pointer-events:none}
+.box::before{top:-1px;left:-1px;border-top:2px solid var(--line-2);border-left:2px solid var(--line-2)}
+.box::after{bottom:-1px;right:-1px;border-bottom:2px solid var(--line-2);border-right:2px solid var(--line-2)}
+h1{font-family:var(--mono);font-size:1.15rem;letter-spacing:1px;margin:0 0 4px;
+  color:var(--red);text-shadow:0 0 16px rgba(255,59,59,.4)}
+.sub{color:var(--ink-2);font-family:var(--mono);font-size:.7rem;letter-spacing:.5px;margin-bottom:20px}
+.info{background:rgba(0,229,255,.05);border:1px solid var(--line);border-radius:4px;
+  padding:14px;margin-bottom:16px;font-family:var(--mono);font-size:.72rem;line-height:1.7;color:var(--ink-2)}
 .info p{margin:4px 0}
-.drop{border:2px dashed rgba(0,200,255,.4);border-radius:12px;padding:28px;text-align:center;cursor:pointer;transition:.2s;margin-bottom:14px}
-.drop:hover,.drop.active{border-color:#00c8ff;background:rgba(0,200,255,.05)}
+.info b{color:var(--cyan);font-weight:600}
+.drop{border:1px dashed var(--line-2);border-radius:4px;padding:28px;text-align:center;cursor:pointer;
+  transition:.2s;margin-bottom:14px;font-family:var(--mono);color:var(--ink-2);letter-spacing:.5px}
+.drop:hover,.drop.active{border-color:var(--cyan);background:rgba(0,229,255,.06);color:var(--cyan)}
 #file{display:none}
-.btn{display:block;width:100%;padding:12px;border:0;border-radius:10px;background:#00c8ff;color:#0a0f1a;font-weight:600;font-size:14px;cursor:pointer;transition:.15s}
-.btn:disabled{background:#374151;color:#9ca3af;cursor:not-allowed}
-.btn.danger{background:#ff4d6a;color:#fff}
-.bar{height:10px;background:#1f2937;border-radius:5px;overflow:hidden;margin-top:14px}
-.bar>i{display:block;height:100%;background:linear-gradient(90deg,#00c8ff,#00ffaa);width:0;transition:width .3s}
-.msg{margin-top:14px;padding:10px;border-radius:8px;font-size:12px;display:none}
-.msg.ok{background:rgba(0,255,170,.1);color:#00ffaa;display:block}
-.msg.err{background:rgba(255,77,106,.1);color:#ff4d6a;display:block}
+.btn{display:block;width:100%;padding:12px;border:1px solid var(--cyan);border-radius:4px;
+  background:rgba(0,229,255,.1);color:var(--cyan);font-family:var(--mono);
+  font-weight:600;font-size:.82rem;letter-spacing:1px;cursor:pointer;transition:.15s}
+.btn:hover:not(:disabled){background:rgba(0,229,255,.2);box-shadow:0 0 18px rgba(0,229,255,.2)}
+.btn:disabled{border-color:var(--ink-3);background:rgba(255,255,255,.03);color:var(--ink-3);cursor:not-allowed}
+.btn.danger{border-color:var(--red);background:rgba(255,59,59,.1);color:var(--red)}
+.btn.danger:hover:not(:disabled){background:rgba(255,59,59,.2);box-shadow:0 0 18px rgba(255,59,59,.2)}
+.bar{height:6px;background:rgba(0,0,0,.4);border:1px solid var(--line);border-radius:3px;overflow:hidden;margin-top:14px}
+.bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--green));width:0;
+  transition:width .3s;box-shadow:0 0 12px var(--cyan)}
+.msg{margin-top:14px;padding:10px;border:1px solid var(--line);border-radius:4px;
+  font-family:var(--mono);font-size:.72rem;display:none}
+.msg.ok{border-color:rgba(46,230,168,.4);background:rgba(46,230,168,.08);color:var(--green);display:block}
+.msg.err{border-color:rgba(255,59,59,.4);background:rgba(255,59,59,.08);color:var(--red);display:block}
 </style></head>
 <body><div class="box">
 <h1>MOSS 550W · 本地 OTA</h1>

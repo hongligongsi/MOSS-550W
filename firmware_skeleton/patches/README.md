@@ -35,8 +35,28 @@ python firmware_skeleton/apply_provisioning_ui.py
 
 脚本会把页面写回组件 `assets/`，并同步更新 `CHECKSUMS.json` 的 size/hash——
 否则 IDF 组件管理器会在构建时校验失败、自动还原成上游页面。
-定制内容：Apple System Colors 设计令牌、MOSS 550W M 字标 + 中英副标、SF/PingFang 字体栈，
-保留上游 i18n/表单/扫描/语言切换全部逻辑，仅替换视觉皮肤。
+
+**视觉皮肤：MOSS 550W 科幻 HUD**（深空黑底 `#04070d` + 天眼红 `#ff3b3b` + 荧光青 `#00e5ff`），
+与设备端后台 `admin_page.html`、OTA 上传页同一视觉语言。若需从上游原版重新换肤，先执行：
+
+```bash
+python firmware_skeleton/main/boards/esp-550w/tools/mossify_provisioning.py
+python firmware_skeleton/apply_provisioning_ui.py
+```
+
+换肤脚本只替换设计令牌、Logo（MOSS 之眼红色径向渐变 + 旋转扫描弧）与背景氛围层；
+上游 i18n/表单/扫描/语言切换的 class 与脚本一概不动。
+
+## 三界面视觉统一参考
+
+| 界面 | 源文件 | 承载方式 |
+|---|---|---|
+| 设备管理后台（`:8080`） | `main/boards/esp-550w/admin_page.html` | `gen_admin_page.py` 转成 `admin_page.h/.cc` 编进固件 |
+| 本地 OTA 上传页（moss-ota.local） | `main/boards/esp-550w/mcp_tools/mcp_local_ota.cc` 的 `kOtaHtml` | raw string 直接内嵌在 C++ 中 |
+| 首次配网门户（192.168.4.1） | `main/boards/esp-550w/provisioning/*.html` | 上述恢复脚本写回组件 + 更新 CHECKSUMS |
+
+三者共用一套 MOSS HUD 令牌：深空黑卡面、青色四角括号、红色标题/危险操作、
+荧光青交互与数据、等宽字体、细网格 + 双径向光晕背景。
 
 ## 为什么不放进板型目录
 

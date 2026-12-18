@@ -6,26 +6,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
         /* MOSS 550W 品牌皮肤：与配网页 / 后台 admin_page 同一套 Apple System Colors */
+        /* MOSS HUD · MOSS 550W 科幻风换肤（深空黑 + 天眼红 + 荧光青）；由 tools/mossify_provisioning.py 生成 */
         :root {
-            --bg-grad-1: #f2f2f7;
-            --bg-grad-2: #f2f2f7;
-            --surface: #ffffff;
-            --border: rgba(60, 60, 67, 0.12);
-            --text: #1d1d1f;
-            --text-muted: rgba(60, 60, 67, 0.60);
-            --success: #34c759;
-            --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.05);
+            --bg-grad-1: #04070d;
+            --bg-grad-2: #04070d;
+            --surface: #0a111b;
+            --border: rgba(0, 229, 255, 0.15);
+            --text: #d9e6f2;
+            --text-muted: rgba(127, 147, 168, 0.85);
+            --success: #2ee6a8;
+            --shadow: 0 0 0 1px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35);
         }
         @media (prefers-color-scheme: dark) {
             :root {
-                --bg-grad-1: #000000;
-                --bg-grad-2: #000000;
-                --surface: #1c1c1e;
-                --border: rgba(84, 84, 88, 0.48);
-                --text: #ffffff;
-                --text-muted: rgba(235, 235, 245, 0.60);
-                --success: #30d158;
-                --shadow: none;
+                --bg-grad-1: #04070d;
+                --bg-grad-2: #04070d;
+                --surface: #0a111b;
+                --border: rgba(0, 229, 255, 0.15);
+                --text: #d9e6f2;
+                --text-muted: rgba(127, 147, 168, 0.85);
+                --success: #2ee6a8;
+                --shadow: 0 0 0 1px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35);
             }
         }
 
@@ -36,7 +37,12 @@
             overflow: hidden;
             font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro SC", "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
             color: var(--text);
-            background: linear-gradient(160deg, var(--bg-grad-1), var(--bg-grad-2));
+            background:
+                repeating-linear-gradient(0deg,rgba(0,229,255,.025) 0 1px,transparent 1px 40px),
+                repeating-linear-gradient(90deg,rgba(0,229,255,.025) 0 1px,transparent 1px 40px),
+                radial-gradient(900px 420px at 80% -10%,rgba(255,59,59,.08),transparent 60%),
+                radial-gradient(700px 380px at 10% 12%,rgba(0,229,255,.06),transparent 60%),
+                linear-gradient(160deg, var(--bg-grad-1), var(--bg-grad-2));
         }
 
         .container {
@@ -55,7 +61,7 @@
             align-items: center;
             background: var(--surface);
             border: 1px solid var(--border);
-            border-radius: 18px;
+            border-radius: 4px;
             box-shadow: var(--shadow);
             padding: 40px 36px;
             max-width: 360px;
@@ -74,13 +80,15 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            border-radius: 11px;
-            background: linear-gradient(145deg, #3a3a3c, #1d1d1f);
+            border-radius: 3px;
+            background: radial-gradient(circle at 38% 34%, #ff7a66 0%, #e02222 45%, #550b0b 80%, #170303 100%);
             color: #fff;
             font-size: 17px;
             font-weight: 700;
         }
         .brand .brand-name {
+            color: #ff5a5a;
+            text-shadow: 0 0 14px rgba(255, 59, 59, .45);
             font-size: 16px;
             font-weight: 700;
             letter-spacing: -0.2px;
@@ -122,6 +130,20 @@
             font-size: 14px;
             color: var(--text-muted);
             margin: 0;
+        }
+    
+        /* MOSS 之眼扫描弧：Logo 外圈红色旋转扫描线，呼应设备后台页首身份元素 */
+        .app-header .logo,.brand .logo{position:relative}
+        .app-header .logo::before,.brand .logo::before{
+            content://;position:absolute;inset:-4px;border-radius:6px;pointer-events:none;
+            background:conic-gradient(from 0deg,transparent 0 300deg,rgba(255,80,80,.9) 345deg,transparent 360deg);
+            -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 2px));
+            mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 2px));
+            animation:moss-scan 3.4s linear infinite;
+        }
+        @keyframes moss-scan{to{transform:rotate(360deg)}}
+        @media (prefers-reduced-motion:reduce){
+            .app-header .logo::before,.brand .logo::before{animation:none}
         }
     </style>
 </head>
