@@ -1,7 +1,7 @@
 // ============================================================================
 // 文件：ws2812_led.cc
 // 模块：WS2812 双灯链灯效状态机实现
-// 职责：驱动主链 GPIO48×4 与子链 GPIO7×2 两条独立 RMT 灯带；用 50Hz esp_timer 统一算帧，实现 7 种效果、设备状态映射、瞬态反馈与天眼红灯覆盖层。
+// 职责：驱动主链 GPIO48×2（4020 红灯组）与子链 GPIO7×3（2020 灯组）两条独立 RMT 灯带；用 50Hz esp_timer 统一算帧，实现 7 种效果、设备状态映射、瞬态反馈与天眼红灯覆盖层。
 // 依据：反编译 FUN_4201b418(setRedBreathLevel) / FUN_4201b108(1000ms 渐灭) / "Device state LED effects ..." 互斥日志；上游 single_led.cc 的 led_strip 驱动用法。
 // 依赖：config.h、led/led.h、application.h、led_strip.h、esp_timer.h、esp_log.h。
 // 注意：led_strip_refresh 失败不 panic，下一帧重试；红灯覆盖层优先级最高，设备状态控制标志非 0 时会忽略并记 Device state LED effects 日志。
@@ -84,8 +84,8 @@ MossLedStrip& MossLedStrip::GetInstance() {
 
 // ---------------------------------------------------------------------------
 // 初始化两条灯链与动画定时器（板型构造函数经 InitializeLed() 调用一次）
-// 参数：main_pin/count  主链引脚与颗数（V3.0 实测 GPIO48 × 4）
-//       sub_pin/count   子链引脚与颗数（V3.0 实测 GPIO7 × 2，即 1313 灯组）
+// 参数：main_pin/count  主链引脚与颗数（GPIO48 × 2，4020 红灯组——原厂固件 FUN_4201b53c(0x30,2,0) 证实）
+//       sub_pin/count   子链引脚与颗数（GPIO7 × 3，2020 灯组——BOM FMLED1-3，V3.0 新增）
 // 流程：钳位颗数到 MOSS_LED_MAX_PIXELS → 各建一条 RMT 灯带 → 清屏
 //       → 创建 50Hz 周期定时器 → 立刻套用当前设备状态灯效
 // 设计：两条链各自独立 handle，但共用同一帧循环与同一份像素数组，

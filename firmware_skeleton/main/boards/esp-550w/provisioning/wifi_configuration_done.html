@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>MOSS 550W · WiFi Configuration</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        /* MOSS 550W 品牌皮肤：与配网页 / 后台 admin_page 同一套 Apple System Colors */
+        :root {
+            --bg-grad-1: #f2f2f7;
+            --bg-grad-2: #f2f2f7;
+            --surface: #ffffff;
+            --border: rgba(60, 60, 67, 0.12);
+            --text: #1d1d1f;
+            --text-muted: rgba(60, 60, 67, 0.60);
+            --success: #34c759;
+            --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.05);
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg-grad-1: #000000;
+                --bg-grad-2: #000000;
+                --surface: #1c1c1e;
+                --border: rgba(84, 84, 88, 0.48);
+                --text: #ffffff;
+                --text-muted: rgba(235, 235, 245, 0.60);
+                --success: #30d158;
+                --shadow: none;
+            }
+        }
+
+        * { box-sizing: border-box; }
+        html, body { height: 100%; }
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro SC", "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+            color: var(--text);
+            background: linear-gradient(160deg, var(--bg-grad-1), var(--bg-grad-2));
+        }
+
+        .container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            max-height: 100vh;
+            padding: 24px;
+        }
+
+        .card {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            box-shadow: var(--shadow);
+            padding: 40px 36px;
+            max-width: 360px;
+            width: 100%;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 22px;
+        }
+        .brand .logo {
+            width: 38px;
+            height: 38px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 11px;
+            background: linear-gradient(145deg, #3a3a3c, #1d1d1f);
+            color: #fff;
+            font-size: 17px;
+            font-weight: 700;
+        }
+        .brand .brand-name {
+            font-size: 16px;
+            font-weight: 700;
+            letter-spacing: -0.2px;
+        }
+
+        .checkmark {
+            width: 110px;
+            height: 110px;
+            margin-bottom: 24px;
+        }
+        .checkmark__circle {
+            stroke-dasharray: 166;
+            stroke-dashoffset: 166;
+            stroke: var(--success);
+            fill: none;
+            animation: stroke 0.6s cubic-bezier(0.65, 0, 0.45, 1) forwards;
+        }
+        .checkmark__check {
+            transform-origin: 50% 50%;
+            stroke-dasharray: 48;
+            stroke-dashoffset: 48;
+            stroke: var(--success);
+            animation: stroke 0.3s cubic-bezier(0.65, 0, 0.45, 1) 0.6s forwards;
+        }
+
+        @keyframes stroke {
+            to { stroke-dashoffset: 0; }
+        }
+
+        .message {
+            text-align: center;
+        }
+        .message .primary {
+            font-size: 20px;
+            font-weight: 700;
+            margin: 0 0 6px;
+        }
+        .message .secondary {
+            font-size: 14px;
+            color: var(--text-muted);
+            margin: 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="card">
+            <div class="brand">
+                <span class="logo" aria-hidden="true">M</span>
+                <span class="brand-name">MOSS 550W</span>
+            </div>
+            <svg class="checkmark" viewBox="0 0 52 52">
+                <circle class="checkmark__circle" cx="26" cy="26" r="25" stroke-width="2"/>
+                <path class="checkmark__check" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M14.1 27.2l7.1 7.2 16.7-16.8"/>
+            </svg>
+
+            <div class="message">
+                <p class="primary" id="message">Configuration successful!</p>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        window.addEventListener('load', function() {
+            const params = new URLSearchParams(window.location.search);
+            const lang = params.get('lang') || 'en-US';
+            document.documentElement.lang = lang;
+            document.documentElement.dir = ['ar', 'fa', 'he'].includes(lang.split('-')[0]) ? 'rtl' : 'ltr';
+            const message = params.get('message') || 'Configuration successful!';
+            document.title = message;
+            document.getElementById('message').textContent = message;
+
+            // Send exit request after a short delay
+            setTimeout(function() {
+                fetch('/exit', {
+                    method: 'POST'
+                })
+                .then(response => {
+                    if (response.ok) {
+                        console.log('Exit config mode request sent');
+                    } else {
+                        console.error('Failed to send exit request');
+                    }
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                });
+            }, 1000);
+        });
+    </script>
+</body>
+</html>

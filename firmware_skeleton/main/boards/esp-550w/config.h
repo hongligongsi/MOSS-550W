@@ -55,10 +55,15 @@
 // 注：HC595 的 OE 接 GND（常使能）、MR 接高（禁用清空），无需 MCU 控制
 
 // ---------- WS2812 灯链（两组独立）----------
-#define WS2812_MAIN_PIN           GPIO_NUM_48   // 4020 组（V3.0 为 2020 三灯组）
-#define WS2812_MAIN_COUNT         4
-#define WS2812_SUB_PIN            GPIO_NUM_7    // 1313 组
-#define WS2812_SUB_COUNT          2
+// 颗数三方证据一致（2026-12-17 反编译裁决）：
+//   原厂固件 FUN_42020f90 → FUN_4201b53c(0x30, 2, 0)：GPIO48 只驱动 2 颗（4020 红灯组）；
+//   官方 V3.0 BOM：FMLED4/5 = WS2812B-4020 ×2、FMLED1/2/3 = WS2812B-2020 ×3（V3.0 新增）；
+//   V1.0 原理图：WS2812_4020 ×2（GPIO48）+ WS2812_1313 ×3（GPIO7）。
+// 注意：V2.1 原厂固件未驱动 GPIO7 组（V3.0 硬件新增），本骨架按硬件实际颗数补齐灯效。
+#define WS2812_MAIN_PIN           GPIO_NUM_48   // 4020 组（天眼红灯，原厂固件即此组）
+#define WS2812_MAIN_COUNT         2
+#define WS2812_SUB_PIN            GPIO_NUM_7    // 2020 组（V1.0 为 1313，BOM FMLED1-3）
+#define WS2812_SUB_COUNT          3
 #define BUILTIN_LED_PIN           GPIO_NUM_48   // 框架 GetLed() 用
 
 // ---------- I2S 音频（全双工，无外置 codec）----------

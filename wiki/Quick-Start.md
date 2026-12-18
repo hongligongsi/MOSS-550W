@@ -85,7 +85,11 @@ idf.py -p COM5 flash monitor
 
 ## 7. 配网与访问后台
 
-设备启动后按小智流程完成 WiFi 配网：手机连接设备热点 **`MOSS-550W-XXXX`**（无密码，`XXXX` 为 MAC 后两位，如 `7141`），浏览器打开 `http://192.168.4.1` 选择家庭 WiFi 并输入密码。连接同一网络后访问：
+设备启动后按小智流程完成 WiFi 配网：手机连接设备热点 **`MOSS-550W-XXXX`**（无密码，`XXXX` 为 MAC 后两位，如 `7141`），浏览器打开 `http://192.168.4.1` 选择家庭 WiFi 并输入密码。
+
+配网页已完成 **MOSS 550W 品牌化定制**（M 字标 + Apple 风格界面），支持中英文等十余种语言切换、WiFi 扫描与密码输入，完全保留小智上游的配网逻辑。配网成功后会显示品牌化的完成页。如遇组件更新导致页面还原，运行 `python firmware_skeleton/apply_provisioning_ui.py` 恢复。
+
+连接同一网络后访问：
 
 ```text
 http://moss-admin.local

@@ -28,7 +28,6 @@
 
 #include <cstring>
 #include <cstdio>
-#include <vector>
 #include <string>
 #include <algorithm>
 
@@ -289,14 +288,6 @@ std::string HmacSha256Hex(const std::string& key, const std::string& data) {
     return std::string(out);
 }
 
-// ---------------------------------------------------------------------------
-// 把 challenge 转成 hex 字符串（challenge 是服务端返回的随机字节）
-// ---------------------------------------------------------------------------
-std::string ToHex(const std::vector<uint8_t>& bytes) {
-    std::string out; out.reserve(bytes.size() * 2);
-    for (uint8_t b : bytes) { char t[3]; snprintf(t, sizeof(t), "%02x", b); out += t; }
-    return out;
-}
 }  // anonymous namespace
 
 // ============================================================================

@@ -21,6 +21,23 @@ git apply /path/to/MOSS-550W/firmware_skeleton/patches/wakeword-runtime.patch
 
 应用后按正常流程编译。若提示 `patch does not apply`，说明上游版本已变化，需按 `wiki/Wake-Word.md` 第 7 节的接口说明手工移植（改动很小，均为转发接口）。
 
+## 配网页面定制（esp-wifi-connect managed component）
+
+配网门户 `wifi_configuration.html` / `wifi_configuration_done.html` 属于从组件仓库拉取的
+`managed_components/78__esp-wifi-connect/`，被 `.gitignore` 忽略，`fullclean` 或换机器会还原成上游原版。
+本项目把 **MOSS 550W 品牌化后的两个页面**作为权威副本存在
+`firmware_skeleton/main/boards/esp-550w/provisioning/`，并提供一键恢复脚本：
+
+```bash
+# 在仓库根目录执行（需已 build 过一次、组件已拉取）
+python firmware_skeleton/apply_provisioning_ui.py
+```
+
+脚本会把页面写回组件 `assets/`，并同步更新 `CHECKSUMS.json` 的 size/hash——
+否则 IDF 组件管理器会在构建时校验失败、自动还原成上游页面。
+定制内容：Apple System Colors 设计令牌、MOSS 550W M 字标 + 中英副标、SF/PingFang 字体栈，
+保留上游 i18n/表单/扫描/语言切换全部逻辑，仅替换视觉皮肤。
+
 ## 为什么不放进板型目录
 
 `UpdateWakeWord()` 的调用链需要贯穿 `AudioService → AudioEngine → AfeAudioEngine → CustomWakeWord`，这些类都在上游 `main/audio/`，板型代码只能通过 `Application::GetInstance().GetAudioService()` 访问到最上层。因此无法仅在板型目录内实现。
