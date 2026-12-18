@@ -41,6 +41,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     --tint-red:rgba(255,59,48,.12);
     --radius:16px; --radius-sm:10px;
     --page-gutter:16px;          /* 页面左右留白：body / 顶栏 / 内容共用，响应式只改这里 */
+    --bar-h:86px;                /* 顶栏展开态高度 = 占位块高度，响应式断点同步调整 */
     --shadow:0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.04);
     --nav-glass:rgba(242,242,247,.78); /* 固定顶栏毛玻璃底色（与 --bg 同源） */
   }
@@ -96,18 +97,25 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   }
   .wrap{max-width:960px;margin:0 auto}
 
-  /* ---- 顶部：iOS 大标题导航区（滚动时收缩为固定顶栏） ---- */
+  /* ---- 顶部：iOS 大标题导航区 ----
+     采用 fixed + 占位块：顶栏脱离文档流固定在视口顶部，收缩时只改自身、
+     绝不挤压下方内容；占位块撑开与展开态等高的空间，避免内容被遮挡。
+     （旧版用 sticky + 高度收缩，会挤压文档流造成抖动/遮挡，已弃用） */
   header{
-    position:sticky;top:0;z-index:50;
-    margin:0 calc(-1 * var(--page-gutter)); /* 抵消 body 左右留白，让毛玻璃铺满全宽 */
+    position:fixed;top:0;left:0;right:0;z-index:50;
+    background:var(--bg);         /* 展开态不透明，避免透出下方内容 */
     transition:background .3s ease,box-shadow .3s ease;
   }
-  /* 顶栏内部容器：限制宽度居中，与下方 .wrap 内容对齐 */
+  /* 占位块：撑开与顶栏展开态等高的空间，保证内容从顶栏下方开始 */
+  .topbar-spacer{height:var(--bar-h)}
+  /* 顶栏内部容器：宽度 = 960 内容 + 左右 gutter，与下方 .wrap 内容严格对齐。
+     关键：gutter 只作为 padding 出现一次。若既放 max-width:992 又在 padding 里重复算
+     居中外扩，宽屏下内容会被二次右推，与卡片错位——这正是上一版的 bug。 */
   .nav-inner{
-    max-width:992px;margin:0 auto;  /* 960 内容 + 左右各 16 留白 */
+    max-width:calc(960px + 2 * var(--page-gutter));
+    margin:0 auto;
     display:flex;align-items:center;gap:13px;
-    /* 水平留白与 .wrap 内容严格对齐：小屏取 gutter，大屏随居中递增 */
-    padding:26px max(var(--page-gutter),calc((100vw - 960px)/2)) 14px;
+    padding:26px var(--page-gutter) 14px;
     transition:padding .3s cubic-bezier(.2,.8,.2,1);
   }
   /* 收缩态：滚动超过阈值时由 JS 加到 header 上，出现毛玻璃与分隔线 */
@@ -117,7 +125,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     backdrop-filter:saturate(180%) blur(20px);
     box-shadow:0 .5px 0 var(--line);
   }
-  header.compact .nav-inner{padding:9px max(var(--page-gutter),calc((100vw - 960px)/2))}
+  header.compact .nav-inner{padding:9px var(--page-gutter)}
   .logo{
     width:46px;height:46px;flex:none;border-radius:13px;
     background:linear-gradient(145deg,#3a3a3c,#1d1d1f);
@@ -354,6 +362,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
 
   /* 平板 / 桌面宽屏：顶栏与卡片留白更舒展（统计格维持 2 列，因其在不同卡片有 2/4 项） */
   @media(min-width:900px){
+    :root{--bar-h:94px}            /* 46 logo + 30 + 18 上下留白 */
     .nav-inner{padding-top:30px;padding-bottom:18px}
     header.compact .nav-inner{padding-top:11px;padding-bottom:11px}
     .card{padding:20px}
@@ -361,7 +370,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
 
   /* 手机（≤520px）：单列卡片，收紧留白与字号 */
   @media(max-width:520px){
-    :root{--page-gutter:12px}
+    :root{--page-gutter:12px;--bar-h:80px}  /* 40 logo + 26 + 14 */
     h1{font-size:1.5rem}
     header.compact h1{font-size:1rem}
     .logo{width:40px;height:40px;border-radius:11px;font-size:1rem}
@@ -404,6 +413,8 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
       </div>
     </div>
   </header>
+  <!-- 占位块：与顶栏展开态等高，撑开文档流，防止 fixed 顶栏遮挡首屏内容 -->
+  <div class="topbar-spacer" aria-hidden="true"></div>
 
 <div class="wrap">
   <!-- 设备地址：真机上留空（同源零配置）；电脑/预览里填 IP 直连真机 -->
