@@ -145,7 +145,8 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   }
 
   /* ---- 卡片网格（Inset Grouped） ---- */
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+  /* align-items:start：卡片按内容高度伸缩，避免等高拉伸让内容少的卡片留大片空白 */
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;align-items:start}
   .card{
     background:var(--card);border:1px solid var(--line);
     border-radius:var(--radius);padding:18px;box-shadow:var(--shadow);
