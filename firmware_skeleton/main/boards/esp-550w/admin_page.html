@@ -36,6 +36,7 @@
     --tint-blue:rgba(0,122,255,.12);
     --tint-red:rgba(255,59,48,.12);
     --radius:16px; --radius-sm:10px;
+    --page-gutter:16px;          /* 页面左右留白：body / 顶栏 / 内容共用，响应式只改这里 */
     --shadow:0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.04);
     --nav-glass:rgba(242,242,247,.78); /* 固定顶栏毛玻璃底色（与 --bg 同源） */
   }
@@ -85,7 +86,7 @@
     background:var(--bg);color:var(--ink);
     font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro SC","PingFang SC","Helvetica Neue","Microsoft YaHei",sans-serif;
     font-size:0.9375rem;line-height:1.47;
-    padding:0 16px calc(44px + env(safe-area-inset-bottom));
+    padding:0 var(--page-gutter) calc(44px + env(safe-area-inset-bottom));
     -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
     transition:background .25s ease,color .25s ease;
   }
@@ -94,15 +95,15 @@
   /* ---- 顶部：iOS 大标题导航区（滚动时收缩为固定顶栏） ---- */
   header{
     position:sticky;top:0;z-index:50;
-    margin:0 -16px;                 /* 抵消 body 左右 padding，让毛玻璃铺满全宽 */
+    margin:0 calc(-1 * var(--page-gutter)); /* 抵消 body 左右留白，让毛玻璃铺满全宽 */
     transition:background .3s ease,box-shadow .3s ease;
   }
   /* 顶栏内部容器：限制宽度居中，与下方 .wrap 内容对齐 */
   .nav-inner{
     max-width:992px;margin:0 auto;  /* 960 内容 + 左右各 16 留白 */
     display:flex;align-items:center;gap:13px;
-    /* 水平留白与 .wrap 内容严格对齐：小屏 16px，大屏随居中递增 */
-    padding:26px max(16px,calc((100vw - 960px)/2)) 14px;
+    /* 水平留白与 .wrap 内容严格对齐：小屏取 gutter，大屏随居中递增 */
+    padding:26px max(var(--page-gutter),calc((100vw - 960px)/2)) 14px;
     transition:padding .3s cubic-bezier(.2,.8,.2,1);
   }
   /* 收缩态：滚动超过阈值时由 JS 加到 header 上，出现毛玻璃与分隔线 */
@@ -112,7 +113,7 @@
     backdrop-filter:saturate(180%) blur(20px);
     box-shadow:0 .5px 0 var(--line);
   }
-  header.compact .nav-inner{padding:9px max(16px,calc((100vw - 960px)/2))}
+  header.compact .nav-inner{padding:9px max(var(--page-gutter),calc((100vw - 960px)/2))}
   .logo{
     width:46px;height:46px;flex:none;border-radius:13px;
     background:linear-gradient(145deg,#3a3a3c,#1d1d1f);
@@ -343,13 +344,44 @@
   #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   .foot{text-align:center;color:var(--ink-3);font-size:0.6875rem;margin:28px 0 8px}
 
+  /* ========== 响应式断点 ==========
+     手机与桌面共用一套令牌，只在此处按宽度微调。
+     留白统一走 --page-gutter，顶栏（margin/padding）自动跟随，无需单独覆盖。 */
+
+  /* 平板 / 桌面宽屏：顶栏与卡片留白更舒展（统计格维持 2 列，因其在不同卡片有 2/4 项） */
+  @media(min-width:900px){
+    .nav-inner{padding-top:30px;padding-bottom:18px}
+    header.compact .nav-inner{padding-top:11px;padding-bottom:11px}
+    .card{padding:20px}
+  }
+
+  /* 手机（≤520px）：单列卡片，收紧留白与字号 */
   @media(max-width:520px){
-    body{padding-left:12px;padding-right:12px}
+    :root{--page-gutter:12px}
     h1{font-size:1.5rem}
+    header.compact h1{font-size:1rem}
     .logo{width:40px;height:40px;border-radius:11px;font-size:1rem}
+    header.compact .logo{width:30px;height:30px;border-radius:9px;font-size:.8125rem}
     .sub{max-width:44vw}
     .grid{grid-template-columns:1fr}
     .card{padding:16px}
+    /* 连接栏在窄屏可折行：输入框独占一行，按钮不被挤压 */
+    .connectbar{flex-wrap:wrap}
+    .connectbar input{flex:1 1 100px}
+    /* 设置行的值适当让宽度，避免长文本挤爆标签 */
+    .srow .svalue{max-width:52%}
+  }
+
+  /* 超窄屏（≤380px，如 SE / 折叠屏外屏）：顶栏只留关键操作 */
+  @media(max-width:380px){
+    :root{--page-gutter:10px}
+    .sub{display:none}             /* 隐藏副标题，避免与状态徽章抢宽度 */
+    .pill{padding:5px 9px;font-size:.6875rem}  /* 连接状态徽章收紧 */
+    .icon-btn{width:40px;height:40px}
+    .nav-inner{gap:10px}
+    .stats{gap:6px}
+    .stat{padding:9px 10px}
+    .seg button{padding:10px 4px}  /* 分段控件文字再收紧 */
   }
 </style>
 </head>
