@@ -583,6 +583,11 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
         <div class="row" style="margin-top:0">
           <button class="wide" id="skyBtn">开启天眼</button>
         </div>
+        <!-- 自动弹大窗偏好：默认开启，选择存本地，下次打开后台仍生效 -->
+        <div class="srow" style="margin-top:12px">
+          <span class="slabel">开启时自动弹大窗</span>
+          <label class="switch"><input type="checkbox" id="skyAutoPop" checked><i></i></label>
+        </div>
         <img id="skyPreview" class="preview hidden" alt="天眼实时画面">
         <div class="row">
           <button class="tinted wide" id="openStreamBtn">直播页</button>
@@ -963,6 +968,9 @@ function toast(msg){
 // 登录后 token 存 localStorage；POST 需同时带 X-Auth-Token 与 X-Requested-With（CSRF 头）
 const TOKEN_KEY = 'moss550w.token';
 let authToken = localStorage.getItem(TOKEN_KEY) || '';
+// 天眼观看页地址：由 /api/status 的 skyeye_url 推导后缓存，供自动弹窗复用
+const SKY_POP_KEY = 'moss550w.skyAutoPop';
+let skyViewerUrl = '';
 async function login(password){
   try{
     const r = await fetch(apiBase + '/api/login', {
@@ -1161,7 +1169,9 @@ async function poll(){
     $('skyBtn').classList.toggle('tinted',running);
     $('skyBtn').classList.toggle('primary',!running);
     const streamUrl=s.skyeye_url||('http://'+s.ip+'/stream');
+    // 缓存观看页地址，供「开启天眼」自动弹大窗使用
     const viewerUrl=streamUrl.replace(/\/stream$/,'/');
+    skyViewerUrl=viewerUrl;
     const snapshotUrl=streamUrl.replace(/\/stream$/,'/snapshot');
     $('skyTip').textContent=(running?'推流中：':'推流地址：')+streamUrl+' · 客户端 '+(s.skyeye_clients??0);
     preview.classList.toggle('hidden',!running);
@@ -1254,9 +1264,53 @@ $('rotateBtn').onclick=()=>api('/api/motor',{axis,angle:+$('motorAngle').value,d
 $('stopBtn').onclick=()=>api('/api/motor/stop',{axis})?.then(j=>j&&toast('已停止'));
 
 // ---- 天眼 / 重启 ----
+// 自动弹窗偏好：默认开启，存 localStorage；关闭后只在卡片内嵌预览
+const skyPopBox=$('skyAutoPop');
+skyPopBox.checked = localStorage.getItem(SKY_POP_KEY) !== '0';
+skyPopBox.onchange = () => localStorage.setItem(SKY_POP_KEY, skyPopBox.checked ? '1' : '0');
+
+// 观看页地址：优先用状态接口推导的地址；设备端托管时回退到当前站点根
+function viewerPageUrl(){
+  if(skyViewerUrl) return skyViewerUrl;
+  return /^https?:$/.test(location.protocol) ? location.origin + '/' : '';
+}
+
 $('skyBtn').onclick=()=>{
   const start=$('skyBtn').textContent==='开启天眼';
-  api('/api/skyeye',{start})?.then(j=>j&&toast(start?'天眼已开启':'天眼已关闭'));
+  // 关键点：window.open 必须在点击的同步调用栈内执行，放到 fetch 回调里会被弹窗拦截器拦下。
+  // 因此先同步开一个占位窗（带加载提示），启动成功后再写入观看页；失败则关掉，不留空白页。
+  let pup=null;
+  if(start && skyPopBox.checked){
+    try{
+      pup=window.open('about:blank','_blank');
+      if(pup){
+        pup.document.write('<!doctype html><meta charset="utf-8"><title>MOSS 天眼</title>'
+          + '<body style="margin:0;background:#04070d;color:#00e5ff;'
+          + 'font:14px/1.6 ui-monospace,monospace;display:flex;align-items:center;'
+          + 'justify-content:center;height:100vh;letter-spacing:2px">MOSS 天眼 · 正在建立链路…</body>');
+        pup.document.close();
+      }
+    }catch(e){ pup=null; }
+  }
+  api('/api/skyeye',{start})?.then(j=>{
+    if(!j){ if(pup) try{pup.close()}catch(e){} return; }
+    if(pup){
+      const url=viewerPageUrl();
+      if(url){
+        try{
+          pup.opener=null;          // 断开 opener，防止观看页反向操纵后台
+          pup.location.replace(url); // 用 replace，历史里不留 about:blank
+        }catch(e){}
+      }else{
+        try{pup.close()}catch(e){}   // 无可用地址时不留空白页
+      }
+    }
+    // 被拦截时给出明确提示，用户仍可点「直播页」手动打开
+    toast(start
+      ? (pup ? '天眼已开启 · 观看页已弹出'
+             : (skyPopBox.checked ? '天眼已开启 · 弹窗被拦截，请点「直播页」' : '天眼已开启'))
+      : '天眼已关闭');
+  });
 };
 $('rebootBtn').onclick=()=>{
   if(!confirm('确定重启设备？当前对话与推流会中断。'))return;
