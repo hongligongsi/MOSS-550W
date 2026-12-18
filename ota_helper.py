@@ -388,7 +388,9 @@ def gui():
     bot = ttk.Frame(root)
     bot.pack(fill="x", padx=12, pady=(6, 12))
 
-    file_var = tk.StringVar(value=str(Path(__file__).parent.parent / "ota_host" / "ESP_550W_xiaozhiAI_bin_V2.1_OTA.bin"))
+    # ota_helper.py 与 ota_host/ 同级，基于脚本所在目录定位默认固件；
+    # 不能使用 parent.parent，否则会多退一级指向项目外。
+    file_var = tk.StringVar(value=str(Path(__file__).resolve().parent / "ota_host" / "ESP_550W_xiaozhiAI_bin_V2.1_OTA.bin"))
     ttk.Label(bot, text="固件 .bin").grid(row=0, column=0, sticky="w")
     file_entry = ttk.Entry(bot, textvariable=file_var, width=60)
     file_entry.grid(row=0, column=1, padx=4)
