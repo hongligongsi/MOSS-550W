@@ -890,12 +890,20 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
         <div class="hint" id="mqttTopic">主题前缀：—</div>
       </section>
 
-      <!-- 重启设备独立成卡：危险操作放到页面末尾，避免误触。
+      <!-- 系统维护独立成卡：危险操作放到页面末尾，避免误触。
            id=rebootBtn 保持不变，脚本绑定无需改动。 -->
       <section class="card">
-        <h3><span class="ico">⏻</span> 重启设备 REBOOT</h3>
-        <button class="danger wide" id="rebootBtn">重启设备</button>
-        <div class="hint">重启会中断当前对话与推流。OTA 请使用 http://moss-ota.local。</div>
+        <h3><span class="ico">⏻</span> 系统维护 SYSTEM</h3>
+        <div class="row" style="margin-top:0">
+          <button class="danger wide" id="rebootBtn">重启设备</button>
+        </div>
+        <div class="row">
+          <button class="danger wide" id="factoryResetBtn">恢复出厂设置</button>
+        </div>
+        <div class="hint" id="factoryTip">
+          重启会中断当前对话与推流。恢复出厂会清空 MOSS 自定义配置（后台口令、唤醒词、云台、相机、时间、MQTT、屏幕）并自动重启，
+          口令回到 moss-550w；Wi-Fi 配网与小智云端绑定保留。OTA 请使用 http://moss-ota.local。
+        </div>
       </section>
     </div>
 
@@ -1315,6 +1323,24 @@ $('skyBtn').onclick=()=>{
 $('rebootBtn').onclick=()=>{
   if(!confirm('确定重启设备？当前对话与推流会中断。'))return;
   api('/api/reboot',{})?.then(j=>j&&toast('正在重启…'));
+};
+// 恢复出厂：需手动输入 FACTORY 二次确认，防误触；后端还会再校验一次
+$('factoryResetBtn').onclick=()=>{
+  const answer=prompt(
+    '恢复出厂会清空所有 MOSS 自定义配置（后台口令、唤醒词、云台、相机、时间、MQTT、屏幕），'
+    + '并把后台口令恢复为 moss-550w。\n'
+    + 'Wi-Fi 配网与小智云端绑定会保留，设备随后自动重启。\n\n'
+    + '请输入 FACTORY 确认：'
+  );
+  if(answer!=='FACTORY')return;
+  const btn=$('factoryResetBtn');
+  btn.disabled=true; btn.textContent='正在恢复出厂…';
+  api('/api/factory/reset',{confirm:'FACTORY'})?.then(j=>{
+    if(!j){ btn.disabled=false; btn.textContent='恢复出厂设置'; return; }
+    localStorage.removeItem(TOKEN_KEY); // 口令已回默认，丢弃旧会话 token
+    $('factoryTip').textContent='正在清空配置并重启，稍后用默认口令 moss-550w 重新登录…';
+    toast('正在恢复出厂设置，设备即将重启');
+  });
 };
 
 // ---- 唤醒词 ----

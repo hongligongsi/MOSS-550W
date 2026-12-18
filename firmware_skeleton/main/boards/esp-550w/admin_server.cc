@@ -1,9 +1,9 @@
 // ============================================================================
 // 文件：admin_server.cc
 // 模块：设备端后台 HTTP 服务器与 REST API 实现
-// 职责：用 esp_http_server 托管内嵌管理页并注册 8 条 REST 路由，用 cJSON 解析/构造报文，lwIP 读取本机 IP，mdns 注册 _http._tcp:8080。
+// 职责：用 esp_http_server 托管内嵌管理页并注册 30+ 条 REST 路由，用 cJSON 解析/构造报文，lwIP 读取本机 IP，mdns 注册 _http._tcp:8080。
 // 依据：从固件提取的 3 个内嵌网页（page1_0x354d2.html 等）证明原厂 :80 已被占用；状态字段取自 Application::GetDeviceState()/IsVoiceDetected() 等框架真实 API。
-// 依赖：admin_page.h（生成物）、application.h、power_manager.h、stepper_motor.h、ws2812_led.h、mcp_tools/mcp_skyeye.h、esp_netif.h、esp_system.h。
+// 依赖：admin_page.h（生成物）、application.h、power_manager.h、stepper_motor.h、ws2812_led.h、mcp_tools/mcp_skyeye.h、esp_netif.h、esp_system.h、nvs.h。
 // 注意：POST body 上限 1KB 防堆压力；httpd_uri_t 只初始化前 4 字段以兼容不同 IDF 版本；重启走 Application::Schedule 延迟执行，确保 HTTP 响应先发出。
 // ============================================================================
 #include "admin_server.h"
@@ -39,6 +39,7 @@
 #include <esp_idf_version.h>      // ESP-IDF 版本字符串
 #include <esp_heap_caps.h>        // 内部 / PSRAM 堆剩余量
 #include <esp_wifi.h>             // WiFi RSSI 信号强度
+#include <nvs.h>                  // 恢复出厂：按白名单擦除配置命名空间
 #include <freertos/FreeRTOS.h>    // xTaskGetTickCount：运行时间 uptime
 // ESP-IDF v6 已移除独立 mdns 组件（仅剩 lwIP 内置 mdns，API 不兼容）。
 // 默认不启用 mDNS，管理后台通过设备 IP 访问；若你的环境仍有旧 mdns 组件，
@@ -851,6 +852,58 @@ esp_err_t HandleReboot(httpd_req_t* req) {
 }
 
 // ============================================================================
+// POST /api/factory/reset —— 恢复出厂设置
+// body: { "confirm": "FACTORY" }
+// 只清 MOSS 自定义配置；刻意保留 factory（出厂硬件信息）、sys_activation（云端绑定）、
+// sys_pwd（运动控制密码）与框架的 WiFi 凭据，避免恢复后掉线/脱绑/需要重新配网。
+// 清理后延迟重启，让各模块重新载入默认值；后台口令随之回到 moss-550w。
+// ============================================================================
+esp_err_t HandleFactoryReset(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    cJSON* body = ReadJsonBody(req);
+    if (body == nullptr) return SendError(req, "invalid JSON");
+    // 二次确认：必须显式带 FACTORY，防误触或跨站误调用
+    const char* confirm = GetJsonString(body, "confirm", "");
+    bool confirmed = std::strcmp(confirm, "FACTORY") == 0;
+    cJSON_Delete(body);
+    if (!confirmed) return SendError(req, "confirmation required: FACTORY");
+
+    // 白名单：仅 MOSS 自己引入的配置命名空间
+    static const char* const kResetNamespaces[] = {
+        "admin",       // 后台口令 / 只读 / 仅局域网限制
+        "moss_ww",     // 唤醒词
+        "moss_cam",    // 相机分辨率 / 帧率 / 画质
+        "moss_motor",  // 电机速度 / 姿态预设 / 基准角
+        "moss_time",   // 时区 / NTP 服务器 / 自动校时
+        "moss_mqtt",   // MQTT Broker 与 Discovery 设置
+        "moss_disp",   // OLED 显示方向与熄屏
+    };
+    constexpr int kNsCount = sizeof(kResetNamespaces) / sizeof(kResetNamespaces[0]);
+
+    int failed = 0;
+    for (const char* ns : kResetNamespaces) {
+        nvs_handle_t h;
+        esp_err_t err = nvs_open(ns, NVS_READWRITE, &h);
+        if (err != ESP_OK) { ++failed; continue; }
+        err = nvs_erase_namespace(h);
+        if (err == ESP_OK) err = nvs_commit(h);
+        if (err != ESP_OK) ++failed;
+        nvs_close(h);
+    }
+
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "factory_reset", "requested", failed == 0);
+    char msg[96];
+    snprintf(msg, sizeof(msg), "factory reset: %d/%d namespaces cleared%s",
+             kNsCount - failed, kNsCount, failed ? " (with errors)" : "");
+    cJSON* root = MakeOk(msg);
+    cJSON_AddNumberToObject(root, "erase_failed", failed);
+    SendJson(req, root);
+    // 延迟重启，先让 HTTP 响应发出去（与 /api/reboot 一致）
+    Application::GetInstance().Schedule([]() { esp_restart(); });
+    return ESP_OK;
+}
+
+// ============================================================================
 // POST /api/login —— 管理员口令登录，返回会话 token 并下发 HttpOnly Cookie
 // body: { "password": "..." }
 // ============================================================================
@@ -1424,6 +1477,7 @@ httpd_uri_t kUris[] = {
     { "/api/motor/stop",   HTTP_POST,    HandleMotorStop,    nullptr },
     { "/api/skyeye",       HTTP_POST,    HandleSkyEye,       nullptr },
     { "/api/reboot",       HTTP_POST,    HandleReboot,       nullptr },
+    { "/api/factory/reset", HTTP_POST,   HandleFactoryReset, nullptr },
     { "/api/security",     HTTP_GET,     HandleSecurityGet,  nullptr },
     { "/api/security",     HTTP_POST,    HandleSecurityPost, nullptr },
     { "/api/password",     HTTP_POST,    HandlePasswordPost, nullptr },
