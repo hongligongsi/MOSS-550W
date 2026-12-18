@@ -508,6 +508,22 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     <!-- ============ 01 概览 ============ -->
     <h2 class="section-title"><span class="no">01 /</span><span class="cn">概览</span>OVERVIEW</h2>
     <div class="grid">
+      <!-- 天眼置顶：打开后台第一眼就是实时画面。
+           原本和天眼挤在一张卡里的「重启设备」已拆到「04 系统」组末尾，
+           危险操作不占用首屏头位。DOM id 全部保持不变，JS 绑定不受影响。 -->
+      <section class="card">
+        <h3><span class="ico">◉</span> 天眼 SKY-EYE</h3>
+        <div class="row" style="margin-top:0">
+          <button class="wide" id="skyBtn">开启天眼</button>
+        </div>
+        <img id="skyPreview" class="preview hidden" alt="天眼实时画面">
+        <div class="row">
+          <button class="tinted wide" id="openStreamBtn">直播页</button>
+          <button class="tinted wide" id="snapshotBtn">快照</button>
+        </div>
+        <div class="hint" id="skyTip">推流地址：—</div>
+      </section>
+
       <section class="card">
         <h3><span class="dot-live" id="stateDot"></span> 设备状态 STATUS</h3>
         <div class="stats">
@@ -554,7 +570,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     </div>
 
     <!-- ============ 02 智能 ============ -->
-    <h2 class="section-title"><span class="no">02 /</span><span class="cn">智能</span>INTELLIGENCE</h2>
+    <h2 class="section-title"><span class="no">02 /</span><span class="cn">识别</span>RECOGNITION</h2>
     <div class="grid">
       <section class="card">
         <h3><span class="ico">◉</span> 唤醒词 WAKE-WORD</h3>
@@ -725,21 +741,12 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
         <div class="hint" id="mqttTopic">主题前缀：—</div>
       </section>
 
+      <!-- 重启设备独立成卡：危险操作放到页面末尾，避免误触。
+           id=rebootBtn 保持不变，脚本绑定无需改动。 -->
       <section class="card">
-        <h3><span class="ico">◉</span> 天眼 SKY-EYE</h3>
-        <div class="row" style="margin-top:0">
-          <button class="wide" id="skyBtn">开启天眼</button>
-        </div>
-        <img id="skyPreview" class="preview hidden" alt="天眼实时画面">
-        <div class="row">
-          <button class="tinted wide" id="openStreamBtn">直播页</button>
-          <button class="tinted wide" id="snapshotBtn">快照</button>
-        </div>
-        <div class="hint" id="skyTip">推流地址：—</div>
-        <div style="margin-top:16px;border-top:1px dashed rgba(0,229,255,.10);padding-top:14px">
-          <button class="danger wide" id="rebootBtn">重启设备</button>
-          <div class="hint">重启会中断当前对话与推流。OTA 请使用 http://moss-ota.local。</div>
-        </div>
+        <h3><span class="ico">⏻</span> 重启设备 REBOOT</h3>
+        <button class="danger wide" id="rebootBtn">重启设备</button>
+        <div class="hint">重启会中断当前对话与推流。OTA 请使用 http://moss-ota.local。</div>
       </section>
     </div>
 
