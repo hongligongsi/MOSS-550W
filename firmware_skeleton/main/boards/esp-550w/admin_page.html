@@ -37,6 +37,7 @@
     --tint-red:rgba(255,59,48,.12);
     --radius:16px; --radius-sm:10px;
     --shadow:0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.04);
+    --nav-glass:rgba(242,242,247,.78); /* 固定顶栏毛玻璃底色（与 --bg 同源） */
   }
   @media (prefers-color-scheme:dark){
     :root{
@@ -53,6 +54,7 @@
       --tint-blue:rgba(10,132,255,.18);
       --tint-red:rgba(255,69,58,.18);
       --shadow:none;
+      --nav-glass:rgba(0,0,0,.72);
     }
   }
   /* 手动主题覆盖（优先级高于系统偏好） */
@@ -64,6 +66,7 @@
     --blue:#007aff; --green:#34c759; --red:#ff3b30; --orange:#ff9500; --purple:#af52de; --teal:#30b0c7; --gray:#8e8e93;
     --tint-blue:rgba(0,122,255,.12); --tint-red:rgba(255,59,48,.12);
     --shadow:0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.04);
+    --nav-glass:rgba(242,242,247,.78);
   }
   body[data-theme="dark"]{
     color-scheme:dark;
@@ -73,6 +76,7 @@
     --blue:#0a84ff; --green:#30d158; --red:#ff453a; --orange:#ff9f0a; --purple:#bf5af2; --teal:#40c8e0; --gray:#8e8e93;
     --tint-blue:rgba(10,132,255,.18); --tint-red:rgba(255,69,58,.18);
     --shadow:none;
+    --nav-glass:rgba(0,0,0,.72);
   }
 
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -87,20 +91,48 @@
   }
   .wrap{max-width:960px;margin:0 auto}
 
-  /* ---- 顶部：Large Title 导航区 ---- */
-  header{display:flex;align-items:center;gap:13px;padding:26px 2px 14px}
+  /* ---- 顶部：iOS 大标题导航区（滚动时收缩为固定顶栏） ---- */
+  header{
+    position:sticky;top:0;z-index:50;
+    margin:0 -16px;                 /* 抵消 body 左右 padding，让毛玻璃铺满全宽 */
+    transition:background .3s ease,box-shadow .3s ease;
+  }
+  /* 顶栏内部容器：限制宽度居中，与下方 .wrap 内容对齐 */
+  .nav-inner{
+    max-width:992px;margin:0 auto;  /* 960 内容 + 左右各 16 留白 */
+    display:flex;align-items:center;gap:13px;
+    /* 水平留白与 .wrap 内容严格对齐：小屏 16px，大屏随居中递增 */
+    padding:26px max(16px,calc((100vw - 960px)/2)) 14px;
+    transition:padding .3s cubic-bezier(.2,.8,.2,1);
+  }
+  /* 收缩态：滚动超过阈值时由 JS 加到 header 上，出现毛玻璃与分隔线 */
+  header.compact{
+    background:var(--nav-glass);
+    -webkit-backdrop-filter:saturate(180%) blur(20px);
+    backdrop-filter:saturate(180%) blur(20px);
+    box-shadow:0 .5px 0 var(--line);
+  }
+  header.compact .nav-inner{padding:9px max(16px,calc((100vw - 960px)/2))}
   .logo{
     width:46px;height:46px;flex:none;border-radius:13px;
     background:linear-gradient(145deg,#3a3a3c,#1d1d1f);
     color:#fff;display:grid;place-items:center;
     font-size:1.1875rem;font-weight:700;letter-spacing:.5px;
     box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 2px 6px rgba(0,0,0,.16);
+    transition:width .3s cubic-bezier(.2,.8,.2,1),height .3s cubic-bezier(.2,.8,.2,1),
+               border-radius .3s,font-size .3s;
   }
+  header.compact .logo{width:32px;height:32px;border-radius:9px;font-size:.875rem}
   .head-text{min-width:0}
-  h1{font-size:1.75rem;line-height:1.15;margin:0;font-weight:700;letter-spacing:-.6px}
+  h1{font-size:1.75rem;line-height:1.15;margin:0;font-weight:700;letter-spacing:-.6px;
+    transition:font-size .3s cubic-bezier(.2,.8,.2,1)}
+  header.compact h1{font-size:1.0625rem}
   .sub{color:var(--ink-2);font-size:0.8125rem;margin-top:3px;
-    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:52vw}
-  .head-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:52vw;
+    opacity:1;max-height:20px;
+    transition:opacity .22s ease,max-height .3s ease,margin-top .3s ease}
+  header.compact .sub{opacity:0;max-height:0;margin-top:0}
+  .head-actions{margin-left:auto;display:flex;align-items:center;gap:8px;flex:none}
   .pill{
     display:inline-flex;align-items:center;gap:6px;
     font-size:0.75rem;font-weight:600;padding:6px 12px;border-radius:999px;
@@ -322,20 +354,22 @@
 </style>
 </head>
 <body>
-<div class="wrap">
-  <!-- ============ 顶部导航 ============ -->
-  <header>
-    <div class="logo">M</div>
-    <div class="head-text">
-      <h1>550W 控制中枢</h1>
-      <div class="sub" id="ipText">正在连接设备…</div>
-    </div>
-    <div class="head-actions">
-      <span class="pill" id="connBadge"><span class="dot"></span><span id="connLabel">在线</span></span>
-      <button class="icon-btn" id="themeBtn" title="切换外观" aria-label="切换外观">◐</button>
+  <!-- ============ 顶部导航（滚动时收缩固定） ============ -->
+  <header id="topbar">
+    <div class="nav-inner">
+      <div class="logo">M</div>
+      <div class="head-text">
+        <h1>550W 控制中枢</h1>
+        <div class="sub" id="ipText">正在连接设备…</div>
+      </div>
+      <div class="head-actions">
+        <span class="pill" id="connBadge"><span class="dot"></span><span id="connLabel">在线</span></span>
+        <button class="icon-btn" id="themeBtn" title="切换外观" aria-label="切换外观">◐</button>
+      </div>
     </div>
   </header>
 
+<div class="wrap">
   <!-- 设备地址：真机上留空（同源零配置）；电脑/预览里填 IP 直连真机 -->
   <div class="connectbar">
     <span class="search-ico">⌕</span>
@@ -600,6 +634,19 @@ $('themeBtn').onclick=()=>{
   applyTheme(cur==='auto'?'light':cur==='light'?'dark':'auto');
 };
 applyTheme(localStorage.getItem(THEME_KEY)||'auto');
+
+// ---- 固定顶栏：滚动超过 24px 收缩成紧凑条（iOS 大标题导航栏行为） ----
+// passive 监听不阻塞滚动；只在状态变化时写 DOM，避免每帧重排。
+(()=>{
+  const bar = $('topbar');
+  let compacted = false;
+  const onScroll = () => {
+    const should = (window.scrollY || document.documentElement.scrollTop) > 24;
+    if(should !== compacted){ compacted = should; bar.classList.toggle('compact', should); }
+  };
+  window.addEventListener('scroll', onScroll, {passive:true});
+  onScroll(); // 初始化：刷新时若已滚动也能正确显示
+})();
 
 // ---- 设备地址（数据源）配置 ----
 // apiBase 为空字符串表示同源：页面由设备自己托管（http://<设备IP>:8080）时，
