@@ -44,6 +44,8 @@
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;padding:0}
+  /* clip 不创建滚动容器，仅兜住装饰性绝对定位层造成的横向溢出 */
+  html{overflow-x:clip}
   body{
     background:
       radial-gradient(1100px 500px at 78% -10%, rgba(255,59,59,.06), transparent 62%),
@@ -320,7 +322,9 @@
      ============================================================ */
   .hud-row{display:flex;align-items:center;gap:14px;margin-top:14px;flex-wrap:wrap}
   /* ---- Wi-Fi 信号雷达：同心网格 + 旋转扫描扇 + 强度弧 ---- */
-  .radar{position:relative;width:110px;height:110px;flex:none}
+  /* 尺寸收敛到 104 / 66，使 269px 窄卡内 radar + mini-gauges 能单行排布（104+14+142=260），
+     避免换行把仪表组撑成两行、连带拉高整组卡片。SVG 用 viewBox 等比缩放无需改。 */
+  .radar{position:relative;width:104px;height:104px;flex:none}
   .radar svg{width:100%;height:100%;overflow:visible}
   .radar .rd-grid{fill:none;stroke:rgba(0,229,255,.13);stroke-width:1}
   .radar .rd-cross{stroke:rgba(0,229,255,.10);stroke-width:1}
@@ -363,8 +367,8 @@
   .compass .cp-val{font-family:var(--mono);font-size:.82rem;font-weight:700;color:var(--ink)}
   .compass .cp-tag{font-family:var(--mono);font-size:.5rem;color:var(--ink-2);letter-spacing:1px}
   /* ---- 运行时间 / 堆内存 双环小表 ---- */
-  .mini-gauges{display:flex;gap:12px;flex:none}
-  .mini-gauge{position:relative;width:70px;height:70px;flex:none}
+  .mini-gauges{display:flex;gap:10px;flex:none}
+  .mini-gauge{position:relative;width:66px;height:66px;flex:none}
   .mini-gauge svg{width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
   .mini-gauge .mg-track{fill:none;stroke:rgba(0,229,255,.10);stroke-width:6}
   .mini-gauge .mg-arc{
@@ -465,10 +469,61 @@
   }
   .preview.hidden{display:none}
 
+  /* ---- 天眼屏幕容器 ----
+     未推流时显示 NO SIGNAL 待机屏，推流时切到 MJPEG。
+     固定 4:3 监视器比例（不随卡片等高拉伸变形，避免裁掉画面两侧）；
+     同行等高产生的多余高度改由 .card.spread 均匀分配到各元素间隔。 */
+  .sky-screen{
+    position:relative;width:100%;aspect-ratio:4/3;flex:none;margin:12px 0 10px;
+    border:1px solid var(--line-2);border-radius:2px;overflow:hidden;
+    background:
+      radial-gradient(circle at 50% 50%, rgba(0,229,255,.075), transparent 62%),
+      repeating-linear-gradient(0deg, rgba(0,229,255,.035) 0 1px, transparent 1px 3px),
+      #03070c;
+    box-shadow:inset 0 0 36px rgba(0,0,0,.75), 0 0 18px rgba(0,229,255,.10);
+  }
+  /* 屏幕四角准星 */
+  .sky-screen::before,.sky-screen::after{content:"";position:absolute;width:16px;height:16px;pointer-events:none;z-index:2}
+  .sky-screen::before{top:6px;left:6px;border-top:1px solid var(--line-2);border-left:1px solid var(--line-2)}
+  .sky-screen::after{bottom:6px;right:6px;border-bottom:1px solid var(--line-2);border-right:1px solid var(--line-2)}
+  .sky-screen .preview{
+    position:absolute;inset:0;width:100%;height:100%;margin:0;border:0;
+    border-radius:0;box-shadow:none;aspect-ratio:auto;
+  }
+  .standby{
+    position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:8px;text-align:center;padding:16px;
+    font-family:var(--mono);pointer-events:none;
+  }
+  .standby.hidden{display:none}
+  .standby .sb-ico{font-size:1.7rem;color:var(--ink-3);line-height:1;
+    animation:sbPulse 2.4s ease-in-out infinite}
+  .standby .sb-t{font-size:.8rem;letter-spacing:4px;color:var(--ink-2);font-weight:600}
+  .standby .sb-s{font-size:.62rem;letter-spacing:.6px;color:var(--ink-3);line-height:1.6}
+  @keyframes sbPulse{0%,100%{opacity:.35}50%{opacity:.9}}
+
+  /* ---- 内容较少的卡片：空白均匀分配到各元素之间 ----
+     不拉伸单个元素（会变成巨大空框），也不集中沉底（会出现一整块空白）。
+     覆盖 .card > :last-child 的 auto margin，否则剩余空间会被它全部吸收。 */
+  .card.spread{justify-content:space-between}
+  .card.spread > :last-child{margin-top:0!important}
+  /* 沉底说明行加虚线分隔：等高产生的上方留白读作"状态栏"，而非页面空余 */
+  .card > .hint:last-child{border-top:1px dashed rgba(0,229,255,.10);padding-top:10px}
+
+  /* ---- 系统维护卡：独占整行并横向排布，消除孤儿卡右侧空白 ---- */
+  .card.maintenance{grid-column:1/-1}
+  .maint-body{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap}
+  .maint-body > .row{flex:1 1 260px;margin-top:0;min-width:0}
+  .maint-body > .hint{flex:2 1 300px;margin-top:0;min-width:0}
+
+  /* 仪表组在宽容器里均匀分布，不把空白全挤到右侧 */
+  .hud-row{justify-content:space-between}
+
   /* 开关 */
   .switch{position:relative;display:inline-block;width:46px;height:28px;flex:none;margin:0}
   .switch input{opacity:0;width:0;height:0;position:absolute}
-  .switch::after{content:"";position:absolute;inset:-8px -3px;cursor:pointer}
+  /* 扩大上下触控区到 44px；左右不外扩，避免 srow 内部出现 3px 横向溢出 */
+  .switch::after{content:"";position:absolute;inset:-8px 0;cursor:pointer}
   .switch i{
     position:absolute;inset:0;border-radius:2px;background:rgba(0,0,0,.5);
     border:1px solid var(--line);transition:background .2s,border-color .2s;cursor:pointer;
@@ -510,13 +565,15 @@
 
   /* ========== 响应式 ========== */
   @media(min-width:900px){
-    :root{--bar-h:100px}
+    /* header 实测高度 = padding 26+18 + eye 52 = 96，占位块须与之完全一致 */
+    :root{--bar-h:96px}
     .nav-inner{padding-top:26px;padding-bottom:18px}
     header.compact .nav-inner{padding-top:11px;padding-bottom:11px}
     .card{padding:20px}
   }
   @media(max-width:520px){
-    :root{--page-gutter:12px;--bar-h:84px}
+    /* 小屏 header = 22+16 + eye 44 = 82 */
+    :root{--page-gutter:12px;--bar-h:82px}
     h1{font-size:1.3rem}
     header.compact h1{font-size:.98rem}
     .eye{width:44px;height:44px}
@@ -574,7 +631,7 @@
       <!-- 天眼置顶：打开后台第一眼就是实时画面。
            原本和天眼挤在一张卡里的「重启设备」已拆到「04 系统」组末尾，
            危险操作不占用首屏头位。DOM id 全部保持不变，JS 绑定不受影响。 -->
-      <section class="card">
+      <section class="card spread">
         <h3><span class="ico">◉</span> 天眼 SKY-EYE</h3>
         <div class="row" style="margin-top:0">
           <button class="wide" id="skyBtn">开启天眼</button>
@@ -584,7 +641,16 @@
           <span class="slabel">开启时自动弹大窗</span>
           <label class="switch"><input type="checkbox" id="skyAutoPop" checked><i></i></label>
         </div>
-        <img id="skyPreview" class="preview hidden" alt="天眼实时画面">
+        <!-- 屏幕区：未推流显示 NO SIGNAL 待机层，推流时切到 MJPEG 内嵌画面。
+             高度由 flex 自适应，避免同行等高卡片里出现大片空白。 -->
+        <div class="sky-screen">
+          <img id="skyPreview" class="preview hidden" alt="天眼实时画面">
+          <div class="standby" id="skyStandby">
+            <span class="sb-ico">◉</span>
+            <span class="sb-t">NO SIGNAL</span>
+            <span class="sb-s">天眼未启动 · 等待建立视频链路<br>开启后此处显示实时画面</span>
+          </div>
+        </div>
         <div class="row">
           <button class="tinted wide" id="openStreamBtn">直播页</button>
           <button class="tinted wide" id="snapshotBtn">快照</button>
@@ -592,7 +658,7 @@
         <div class="hint" id="skyTip">推流地址：—</div>
       </section>
 
-      <section class="card">
+      <section class="card status spread">
         <h3><span class="dot-live" id="stateDot"></span> 设备状态 STATUS</h3>
         <div class="stats">
           <div class="stat"><div class="k">当前状态</div><div class="v" id="devState">—</div></div>
@@ -886,19 +952,19 @@
         <div class="hint" id="mqttTopic">主题前缀：—</div>
       </section>
 
-      <!-- 系统维护独立成卡：危险操作放到页面末尾，避免误触。
-           id=rebootBtn 保持不变，脚本绑定无需改动。 -->
-      <section class="card">
+      <!-- 系统维护独立成卡并跨整行：危险操作放到页面末尾，避免误触；
+           横向排布消除 3 列网格下孤儿卡右侧的空白。id 保持不变，脚本绑定无需改动。 -->
+      <section class="card maintenance">
         <h3><span class="ico">⏻</span> 系统维护 SYSTEM</h3>
-        <div class="row" style="margin-top:0">
-          <button class="danger wide" id="rebootBtn">重启设备</button>
-        </div>
-        <div class="row">
-          <button class="danger wide" id="factoryResetBtn">恢复出厂设置</button>
-        </div>
-        <div class="hint" id="factoryTip">
-          重启会中断当前对话与推流。恢复出厂会清空 MOSS 自定义配置（后台口令、唤醒词、云台、相机、时间、MQTT、屏幕）并自动重启，
-          口令回到 moss-550w；Wi-Fi 配网与小智云端绑定保留。OTA 请使用 http://moss-ota.local。
+        <div class="maint-body">
+          <div class="row">
+            <button class="danger wide" id="rebootBtn">重启设备</button>
+            <button class="danger wide" id="factoryResetBtn">恢复出厂设置</button>
+          </div>
+          <div class="hint" id="factoryTip">
+            重启会中断当前对话与推流。恢复出厂会清空 MOSS 自定义配置（后台口令、唤醒词、云台、相机、时间、MQTT、屏幕）并自动重启，
+            口令回到 moss-550w；Wi-Fi 配网与小智云端绑定保留。OTA 请使用 http://moss-ota.local。
+          </div>
         </div>
       </section>
     </div>
@@ -1179,6 +1245,7 @@ async function poll(){
     const snapshotUrl=streamUrl.replace(/\/stream$/,'/snapshot');
     $('skyTip').textContent=(running?'推流中：':'推流地址：')+streamUrl+' · 客户端 '+(s.skyeye_clients??0);
     preview.classList.toggle('hidden',!running);
+    $('skyStandby').classList.toggle('hidden',running);   // 待机屏与实时画面互斥
     if(running && preview.src!==streamUrl) preview.src=streamUrl;
     if(!running && preview.hasAttribute('src')) preview.removeAttribute('src');
     $('openStreamBtn').disabled=!running;
