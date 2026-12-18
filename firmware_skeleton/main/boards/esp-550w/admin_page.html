@@ -265,6 +265,54 @@
   .meter-head .pct{font-family:var(--mono);font-size:1.35rem;font-weight:700;
     text-shadow:0 0 14px rgba(0,229,255,.35)}
 
+  /* ---- 电量圆形仪表盘（MOSS HUD）----
+     SVG 圆环 + 刻度环 + 中心大数 + 右侧读数；颜色随电量分级。
+     半径 R=46 → 周长 2πR≈289.03，stroke-dashoffset 由 JS 按百分比驱动。 */
+  .power-panel{display:flex;align-items:center;gap:16px;margin-top:16px}
+  .gauge{position:relative;width:124px;height:124px;flex:none}
+  .gauge svg{width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
+  .gauge .g-track{fill:none;stroke:rgba(0,229,255,.10);stroke-width:6}
+  .gauge .g-arc{
+    fill:none;stroke:var(--cyan);stroke-width:6;stroke-linecap:round;
+    /* 先画满整圈再按百分比回退；下方 dasharray 与 JS 的 CIRC 保持一致 */
+    stroke-dasharray:289.03;stroke-dashoffset:289.03;
+    filter:drop-shadow(0 0 5px rgba(0,229,255,.65));
+    transition:stroke-dashoffset .6s cubic-bezier(.2,.8,.2,1),stroke .3s,filter .3s;
+  }
+  .gauge.low .g-arc{stroke:var(--amber);filter:drop-shadow(0 0 6px rgba(255,176,32,.7))}
+  .gauge.critical .g-arc{stroke:var(--red);filter:drop-shadow(0 0 7px rgba(255,59,59,.85))}
+  .gauge .g-tick{stroke:rgba(0,229,255,.22);stroke-width:1.4}
+  .gauge .g-tick.major{stroke:rgba(0,229,255,.5);stroke-width:2}
+  .gauge.low .g-tick.major{stroke:rgba(255,176,32,.6)}
+  .gauge.critical .g-tick.major{stroke:rgba(255,59,59,.7)}
+  .gauge-core{
+    position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;pointer-events:none;
+  }
+  .gauge-core .g-val{font-family:var(--mono);font-size:1.95rem;font-weight:700;
+    line-height:1;color:var(--ink);text-shadow:0 0 16px rgba(0,229,255,.45)}
+  .gauge.low .g-val{text-shadow:0 0 16px rgba(255,176,32,.5)}
+  .gauge.critical .g-val{color:#ff6b6b;text-shadow:0 0 18px rgba(255,59,59,.65);
+    animation:gcritical 1.4s ease-in-out infinite}
+  .gauge-core .g-unit{font-family:var(--mono);font-size:.62rem;color:var(--ink-2);
+    letter-spacing:2px;margin-top:3px}
+  .gauge-core .g-bolt{position:absolute;top:16px;right:20px;font-size:.9rem;color:var(--amber);
+    filter:drop-shadow(0 0 6px rgba(255,176,32,.8));display:none}
+  .gauge.charging .g-bolt{display:block;animation:gbolt 1.2s ease-in-out infinite}
+  @keyframes gcritical{0%,100%{opacity:1}50%{opacity:.45}}
+  @keyframes gbolt{0%,100%{opacity:1;transform:translateY(0)}50%{opacity:.5;transform:translateY(-2px)}}
+  /* 右侧读数面板 */
+  .power-readout{flex:1;min-width:0;display:flex;flex-direction:column;gap:7px}
+  .power-readout .pr{display:flex;justify-content:space-between;align-items:baseline;
+    border-bottom:1px dashed var(--line);padding-bottom:5px;gap:8px}
+  .power-readout .pr:last-child{border-bottom:0}
+  .power-readout .pk{font-family:var(--mono);font-size:.6rem;color:var(--ink-2);letter-spacing:1px}
+  .power-readout .pv{font-family:var(--mono);font-size:.82rem;font-weight:600;
+    color:var(--cyan);text-shadow:0 0 10px rgba(0,229,255,.3);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .power-readout .pv.warn{color:var(--amber);text-shadow:0 0 10px rgba(255,176,32,.35)}
+  .power-readout .pv.bad{color:var(--red);text-shadow:0 0 10px rgba(255,59,59,.4)}
+
   /* ---- 控件 ---- */
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   button{
@@ -464,13 +512,26 @@
           <div class="stat"><div class="k">IP 地址</div><div class="v small" id="ip">—</div></div>
           <div class="stat"><div class="k">板型</div><div class="v small" id="board">—</div></div>
         </div>
-        <div style="margin-top:16px">
-          <div class="meter-head">
-            <span style="font-size:.72rem;color:var(--ink-2)">电池电量 POWER</span>
-            <span class="pct" id="batPct">—</span>
+        <!-- 功耗电量圆形仪表盘：电量环 + 电压/状态读数，全部由 /api/status 驱动 -->
+        <div class="power-panel">
+          <div class="gauge" id="batGauge">
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+              <circle class="g-track" cx="60" cy="60" r="46"></circle>
+              <!-- 刻度环：48 格，每 5 格主刻度（由 JS 生成注入 #gTicks） -->
+              <g id="gTicks"></g>
+              <circle class="g-arc" id="batArc" cx="60" cy="60" r="46"></circle>
+            </svg>
+            <div class="gauge-core">
+              <span class="g-val" id="batPct">—</span>
+              <span class="g-unit">PERCENT</span>
+              <span class="g-bolt" aria-hidden="true">⚡</span>
+            </div>
           </div>
-          <div class="meter" id="batMeter"><i id="batBar" style="width:0%"></i></div>
-          <div class="hint" id="batMv" style="margin-top:7px">电压 —</div>
+          <div class="power-readout">
+            <div class="pr"><span class="pk">电压 VOLT</span><span class="pv" id="batMv">—</span></div>
+            <div class="pr"><span class="pk">状态 STAT</span><span class="pv" id="batStat">—</span></div>
+            <div class="pr"><span class="pk">阵营 CELL</span><span class="pv" id="batCell">—</span></div>
+          </div>
         </div>
       </section>
 
@@ -832,14 +893,47 @@ async function poll(){
   $('sysTip').textContent = '核心 '+sy.cores+' · 修订 '+sy.chip_revision+
     ' · 最小堆 '+(sy.heap_min_kb??0)+' KB';
 
-  // 电量
-  const b=s.battery||{}, lvl=b.level??0;
-  $('batPct').textContent = lvl+'%'+(b.charging?' ⚡':'');
-  $('batBar').style.width = lvl+'%';
-  const meter=$('batMeter');
-  meter.classList.toggle('low', lvl<=30 && lvl>15);
-  meter.classList.toggle('critical', lvl<=15);
-  $('batMv').textContent = '电压 '+(b.mv??0)+' mV';
+  // ---- 功耗电量圆形仪表盘 ----
+  // 数据来自 /api/status 的 battery{level,charging,discharging,mv}；无电流字段，
+  // 因此不虚构功率数字，电压/状态/阵营三行读数全部使用真实字段。
+  const b=s.battery||{}, lvl=Math.max(0,Math.min(100, b.level??0));
+  const gauge=$('batGauge');
+
+  // 刻度环只在首次绑定时生成（48 格，每 6 格一根主刻度）
+  if(!$('gTicks').childNodes.length){
+    const ns='http://www.w3.org/2000/svg', frag=document.createDocumentFragment();
+    for(let i=0;i<48;i++){
+      const major=(i%6===0), r1=major?53:55, r2=59;
+      const a=(i/48)*Math.PI*2 - Math.PI/2;   // 从 12 点方向顺时针
+      const ln=document.createElementNS(ns,'line');
+      ln.setAttribute('x1',(60+Math.cos(a)*r1).toFixed(2));
+      ln.setAttribute('y1',(60+Math.sin(a)*r1).toFixed(2));
+      ln.setAttribute('x2',(60+Math.cos(a)*r2).toFixed(2));
+      ln.setAttribute('y2',(60+Math.sin(a)*r2).toFixed(2));
+      ln.setAttribute('class', major?'g-tick major':'g-tick');
+      frag.appendChild(ln);
+    }
+    $('gTicks').appendChild(frag);
+  }
+
+  // 电量弧：dashoffset = 周长 × (1 - 百分比)
+  const CIRC=2*Math.PI*46;
+  $('batArc').style.strokeDashoffset = (CIRC*(1-lvl/100)).toFixed(2);
+  $('batPct').textContent = lvl;                // 中心大数只放数值，单位由 .g-unit 呈现
+  gauge.classList.toggle('low', lvl>15 && lvl<=30);
+  gauge.classList.toggle('critical', lvl<=15);
+  gauge.classList.toggle('charging', !!b.charging);
+
+  // 电压读数按阈值着色（3S 锂电：满 ≈12.6V，亏电 ≈10.5V）
+  const mv=b.mv??0, voltEl=$('batMv');
+  voltEl.textContent = (mv/1000).toFixed(2)+' V';
+  voltEl.className = 'pv'+(mv>0 && mv<10500?' bad':(mv>0 && mv<11400?' warn':''));
+
+  // 状态与阵营
+  const statEl=$('batStat');
+  statEl.textContent = b.charging?'充电中':(b.discharging?'放电中':(mv>0?'待机':'未检测'));
+  statEl.className = 'pv'+(b.charging?' warn':'');
+  $('batCell').textContent = mv>0?'3S Li-ion':'—';
 
   // 云台角度
   const m=s.motor||{};

@@ -36,7 +36,12 @@ Web 管理后台监听 `:8080`，所有控制接口使用 POST 和 JSON。
   "voice_detected": false,
   "ip": "192.168.1.100",
   "board": "esp-550w",
-  "battery": 87,
+  "battery": {
+    "level": 87,
+    "charging": false,
+    "discharging": true,
+    "mv": 12100
+  },
   "motor": {
     "horizontal": 90,
     "vertical": 45
@@ -56,6 +61,17 @@ Web 管理后台监听 `:8080`，所有控制接口使用 POST 和 JSON。
 ```
 
 字段可能随版本增加，客户端应忽略未知字段。
+
+其中 `battery` 对象字段（驱动后台「功耗电量圆形仪表盘」）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `level` | int | 电量百分比 0–100，驱动圆环弧长；≤15% 判为 critical（红色呼吸），16–30% 为 low（琥珀） |
+| `mv` | int | 电池电压 mV，界面换算成 V 显示；3S 锂电 <10.5V 标红、<11.4V 标黄 |
+| `charging` | bool | 充电中，仪表盘显示 ⚡ 闪烁 |
+| `discharging` | bool | 放电中，状态读数显示「放电中」 |
+
+后端未提供电流/功率字段，故仪表盘不显示瓦数，仅以电压 + 电量为真实数据源。
 
 ## GET /api/wakeword
 
