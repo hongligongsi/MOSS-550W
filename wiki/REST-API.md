@@ -257,16 +257,18 @@ pulse        一次性脉冲（播放后自动回到设备状态灯效；副链�
 
 ## curl 示例
 
+以下示例中的 `<设备IP>` 替换为串口日志打印的设备地址。IDF v6 下 mDNS 不可用，`moss-admin.local` 无法解析。
+
 查询状态：
 
 ```bash
-curl http://moss-admin.local:8080/api/status
+curl http://<设备IP>:8080/api/status
 ```
 
 切换呼吸灯：
 
 ```bash
-curl -X POST http://moss-admin.local:8080/api/led \
+curl -X POST http://<设备IP>:8080/api/led \
   -H "Content-Type: application/json" \
   -d '{"effect":"breath","color":"#00ffff","period_ms":2000}'
 ```
@@ -274,7 +276,7 @@ curl -X POST http://moss-admin.local:8080/api/led \
 转动水平轴：
 
 ```bash
-curl -X POST http://moss-admin.local:8080/api/motor \
+curl -X POST http://<设备IP>:8080/api/motor \
   -H "Content-Type: application/json" \
   -d '{"axis":"horizontal","angle":30,"direction":1,"speed":5}'
 ```
@@ -282,9 +284,9 @@ curl -X POST http://moss-admin.local:8080/api/motor \
 启动天眼：
 
 ```bash
-curl -X POST http://moss-admin.local:8080/api/skyeye \
+curl -X POST http://<设备IP>:8080/api/skyeye \
   -H "Content-Type: application/json" \
-  -d '{"running":true}'
+  -d '{"start":true}'
 ```
 
 ---
@@ -304,15 +306,15 @@ curl -X POST http://moss-admin.local:8080/api/skyeye \
 
 ```bash
 # 登录拿 token
-TOKEN=$(curl -s -X POST http://moss-admin.local:8080/api/login \
+TOKEN=$(curl -s -X POST http://<设备IP>:8080/api/login \
   -H "Content-Type: application/json" -H "X-Requested-With: MOSS-Admin" \
   -d '{"password":"moss-550w"}' | jq -r .token)
 
 # 带鉴权查询状态
-curl -H "X-Auth-Token: $TOKEN" http://moss-admin.local:8080/api/status
+curl -H "X-Auth-Token: $TOKEN" http://<设备IP>:8080/api/status
 
 # 带鉴权 + CSRF 执行写操作
-curl -X POST http://moss-admin.local:8080/api/led \
+curl -X POST http://<设备IP>:8080/api/led \
   -H "Content-Type: application/json" -H "X-Auth-Token: $TOKEN" -H "X-Requested-With: MOSS-Admin" \
   -d '{"effect":"breath","color":"#00ffff","period_ms":2000}'
 ```

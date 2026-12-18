@@ -29,6 +29,7 @@
 
 ## 项目维护
 
+- [发布说明与版本下载](Release-Notes)
 - [路线图](Roadmap)
 - [多上游版本兼容说明](Upstream-Compatibility)
 - [贡献指南](https://github.com/hongligongsi/MOSS-550W/blob/main/CONTRIBUTING.md)

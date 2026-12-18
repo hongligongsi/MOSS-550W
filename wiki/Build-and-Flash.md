@@ -6,7 +6,7 @@
 
 | 项目 | 版本 |
 |---|---|
-| ESP-IDF | v6.0.1+ |
+| ESP-IDF | v6.1.1（推荐，已验证；注意 IDF v6 不支持 Git Bash，Windows 请用桌面 `ESP-IDF v6.1.1.lnk` / `D:\Espressif\idf_shell.ps1`） |
 | 小智框架 | `78/xiaozhi-esp32` 当前主分支 |
 | 目标 | `esp32s3` |
 | Flash / PSRAM | 建议 16MB / 8MB（N16R8） |
@@ -137,6 +137,17 @@ idf.py -p /dev/ttyUSB0 flash monitor
 - 分区表；
 - app；
 - 必要的 OTA 初始数据。
+
+### 一键打包发布
+
+仓库根目录的 `release_build.ps1` 会依次：加载 IDF → 同步 `firmware_skeleton` 权威源码到编译工程 → 重新生成内嵌页 → `idf.py build` → 收集 5 个 bin → 计算 SHA256 → 生成 `manifest.json` / `FLASH.txt` → 打固件包与源码包。
+
+```powershell
+# PowerShell 中运行，复用已有构建产物可加 -SkipBuild
+.\release_build.ps1
+```
+
+脚本必须保留 **UTF-8 BOM**（PS 5.1 按 GBK 解读无 BOM 的中文脚本会报语法错误）；生成 `manifest.json` 用无 BOM 写入，否则标准 JSON 解析失败。
 
 ## 7. OTA 注意事项
 

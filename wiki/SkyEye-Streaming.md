@@ -4,25 +4,16 @@
 
 ## 1. 访问地址
 
-天眼启动后默认监听 80 端口：
+天眼启动后默认监听 80 端口（**用设备 IP 访问**）：
 
 ```text
-http://moss-admin.local/           # 简易观看页
-http://moss-admin.local/stream     # MJPEG 视频流
-http://moss-admin.local/snapshot   # 当前 JPEG 快照
-http://moss-admin.local/status     # 状态 JSON
+http://<设备IP>/           # 简易观看页
+http://<设备IP>/stream     # MJPEG 视频流
+http://<设备IP>/snapshot   # 当前 JPEG 快照
+http://<设备IP>/status     # 状态 JSON
 ```
 
-无 mDNS 时：
-
-```text
-http://<设备IP>/
-http://<设备IP>/stream
-http://<设备IP>/snapshot
-http://<设备IP>/status
-```
-
-> 主机名统一使用 `moss-admin.local`。ESP-IDF mDNS 同时只维护一个主机名，因此后台 `:8080` 和天眼 `:80` 通过端口区分。
+> IDF v6 下 mDNS 不可用，`moss-admin.local` 无法解析，请一律使用串口日志中打印的设备 IP。后台 `:8080` 与天眼 `:80` 靠端口区分。
 
 ## 2. 启动方式
 
@@ -40,21 +31,20 @@ self.SkyEye.get_ip
 打开：
 
 ```text
-http://moss-admin.local:8080
+http://<设备IP>:8080
 ```
 
-在「天眼与系统」卡片中点击「开启天眼」。页面会显示：
+在置顶的「天眼 SKY-EYE」卡片中点击「开启天眼」。页面会显示：
 
-- 实时画面；
+- 卡片内嵌实时画面，同时**自动弹出观看页大画面**（可用「开启时自动弹大窗」开关关闭）；
 - 推流 URL；
 - 当前客户端数量；
-- 独立直播页入口；
-- 快照入口。
+- 独立直播页 / 快照入口（弹窗被拦截时的兜底）。
 
 ### REST API
 
 ```bash
-curl -X POST http://moss-admin.local:8080/api/skyeye \
+curl -X POST http://<设备IP>:8080/api/skyeye \
   -H "Content-Type: application/json" \
   -d '{"start":true}'
 ```
@@ -62,7 +52,7 @@ curl -X POST http://moss-admin.local:8080/api/skyeye \
 停止：
 
 ```bash
-curl -X POST http://moss-admin.local:8080/api/skyeye \
+curl -X POST http://<设备IP>:8080/api/skyeye \
   -H "Content-Type: application/json" \
   -d '{"start":false}'
 ```
@@ -146,7 +136,7 @@ Retry-After: 3
 ## 8. 状态 JSON
 
 ```bash
-curl http://moss-admin.local/status
+curl http://<设备IP>/status
 ```
 
 响应示例：
@@ -173,7 +163,7 @@ curl http://moss-admin.local/status
 ## 9. 快照
 
 ```bash
-curl http://moss-admin.local/snapshot -o snapshot.jpg
+curl http://<设备IP>/snapshot -o snapshot.jpg
 ```
 
 快照会重新抓取一帧 JPEG，不依赖正在运行的视频客户端。

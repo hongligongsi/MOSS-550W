@@ -7,7 +7,7 @@
 | 项目 | 要求 |
 |---|---|
 | 操作系统 | Windows / Linux / macOS |
-| ESP-IDF | v6.0.1 或更高 |
+| ESP-IDF | v6.1.1（已验证；v6.0.1+ 理论兼容，注意 IDF v6 不支持 Git Bash，Windows 用官方 `idf_shell.ps1`） |
 | Python | ESP-IDF 环境要求版本 |
 | 小智框架 | `78/xiaozhi-esp32` 主工程 |
 | 目标芯片 | ESP32-S3 |
@@ -15,7 +15,11 @@
 
 > 上游 API 更新较快。如果编译时出现头文件或函数签名不匹配，优先对照你本地的小智主工程版本。
 
-## 2. 获取代码
+## 2. 获取代码或固件
+
+**只想烧录、不改代码**：直接下载 [v3.0-moss 发布包](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss)，用固件包里的 `FLASH.txt` 命令烧录即可，跳过第 3～5 步。
+
+**想自己编译**：
 
 ```bash
 git clone https://github.com/78/xiaozhi-esp32.git
@@ -81,30 +85,25 @@ Xiaozhi Assistant -> Board Type -> Esp 550W (MOSS 流浪地球)
 idf.py -p COM5 flash monitor
 ```
 
-将 `COM5` 替换为实际串口。首次烧录建议使用完整固件包，确保 bootloader 与分区表正确。
+将 `COM5` 替换为实际串口。首次烧录建议使用 [发布页](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss) 的完整固件包（含 bootloader、分区表与 `generated_assets.bin`），或本地 `idf.py flash` 一次性烧全部 5 个产物。只烧 `xiaozhi.bin` 而沿用旧分区表会启动失败。详见 [烧录与验证](Flash-and-Verify-MOSS)。
 
 ## 7. 配网与访问后台
 
 设备启动后按小智流程完成 WiFi 配网：手机连接设备热点 **`MOSS-550W-XXXX`**（无密码，`XXXX` 为 MAC 后两位，如 `7141`），浏览器打开 `http://192.168.4.1` 选择家庭 WiFi 并输入密码。
 
-配网页已完成 **MOSS 550W 品牌化定制**（M 字标 + Apple 风格界面），支持中英文等十余种语言切换、WiFi 扫描与密码输入，完全保留小智上游的配网逻辑。配网成功后会显示品牌化的完成页。如遇组件更新导致页面还原，运行 `python firmware_skeleton/apply_provisioning_ui.py` 恢复。
+配网页已完成 **MOSS 550W 品牌化定制**（M 字标 + 深空黑/天眼红/荧光青科幻 HUD 风，与后台、OTA 页统一），支持中英文等十余种语言切换、WiFi 扫描与密码输入，完全保留小智上游的配网逻辑。配网成功后会显示品牌化的完成页。如遇组件更新导致页面还原，运行 `python firmware_skeleton/apply_provisioning_ui.py` 恢复，再执行 `python firmware_skeleton/main/boards/esp-550w/tools/mossify_provisioning.py` 重新换肤。
 
-连接同一网络后访问：
-
-```text
-http://moss-admin.local
-```
-
-如果系统不支持 mDNS：
+连接同一网络后访问（**用设备 IP**，IP 打印在串口日志中）：
 
 ```text
 http://<设备IP>:8080
 ```
 
+> IDF v6 下 mDNS 不可用，`moss-admin.local` 无法解析，请一律使用设备 IP。
+
 天眼启动后，视频流单独使用 80 端口：
 
 ```text
-http://moss-admin.local/stream
 http://<设备IP>/stream
 ```
 
@@ -120,9 +119,12 @@ http://<设备IP>/stream
 4. 单颗 WS2812 是否能切换颜色；
 5. 电机小角度、低转速转动；
 6. 摄像头是否能初始化；
-7. 天眼开关是否联动红灯；
+7. 天眼开关是否联动红灯、开启后是否自动弹出观看页；
 8. 浏览器是否能打开 `/stream` 实时画面；
-9. MCP 工具是否出现在智能体工具列表中。
+9. 后台 HUD 仪表（电量环 / Wi-Fi 雷达 / 云台罗盘 / 运行·内存环）是否读到真实数值；
+10. MCP 工具是否出现在智能体工具列表中。
+
+> 后台状态字段在本地静态预览时全为 `—` 属正常现象：静态页没有 `/api/status` 后端。需由设备托管或用「设备地址」栏连到真机。
 
 ## 常见失败点
 

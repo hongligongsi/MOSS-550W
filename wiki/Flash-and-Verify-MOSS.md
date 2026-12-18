@@ -4,17 +4,19 @@
 
 ## 0. 固件产物位置
 
-工程目录：`C:\Users\hongliwang\Desktop\moss\xiaozhi-esp32\build\`
+**推荐**：从 [v3.0-moss Release](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss) 下载固件包 `MOSS-550W-v3.0-moss-f23e817.zip`，包内已含 5 个 bin、`manifest.json`（地址 + SHA256）和可直接复制的 `FLASH.txt`。
 
-| 文件 | 大小 | 烧录地址 |
+本地编译产物在工程 `xiaozhi-esp32/build/`：
+
+| 文件 | v3.0-moss 大小 | 烧录地址 |
 |---|---|---|
-| `bootloader/bootloader.bin` | 16,544 B | `0x0` |
-| `partition_table/partition-table.bin` | 3,072 B | `0x8000` |
-| `ota_data_initial.bin` | 8,192 B | `0xd000` |
-| `xiaozhi.bin` | 4,794,320 B | `0x20000` |
-| `generated_assets.bin` | 2,951,602 B | `0xc00000` |
+| `bootloader/bootloader.bin` | 由构建决定 | `0x0` |
+| `partition_table/partition-table.bin` | 由构建决定 | `0x8000` |
+| `ota_data_initial.bin` | 由构建决定 | `0xd000` |
+| `xiaozhi.bin` | 4,481,504 B（0x4461E0） | `0x20000` |
+| `generated_assets.bin` | 由构建决定 | `0xc00000` |
 
-> 上表为 V3.0 当前构建（含 esp-dl 人形追踪、使用 `partitions/v2/16m_550w.csv`）。若只手工烧 `xiaozhi.bin` 到旧地址或沿用旧分区表，会启动失败；以 `build/flash_args` 或 `idf.py flash` 打印的命令为准。
+> 上表 app 大小为 2026-12-18 v3.0-moss 构建（ESP-IDF v6.1.1、`partitions/v2/16m_550w.csv`、含 esp-dl 人形追踪）。**以发布包 `FLASH.txt` 或本地 `build/flash_args` 为准**；只手工烧 `xiaozhi.bin` 到旧地址或沿用旧分区表会启动失败。首次烧录或改过分区表时先 `idf.py erase_flash`。
 
 `generated_assets.bin` 内含 `srmodels.bin`（mn7_cn 语音模型，约 2.6MB）和 `index.json`（唤醒词配置：`mo si` → MOSS）。**这个文件必须一起烧录**，否则 MultiNet 引擎找不到模型，MOSS 唤醒词不会生效。
 
@@ -47,7 +49,7 @@
    idf.py -p COM3 monitor    # 换成实际 COM 号，能打开说明识别成功
    ```
 
-> 当前这台电脑检测不到 ESP32（只看到小米 USB 设备和摄像头），说明板子还没插上。
+> 若设备管理器里看不到 ESP32（USB-Serial-JTAG `303A:1001`），先换数据线与 USB 口并确认已上电。若串口存在但 `idf.py` 报 `PermissionError` / 打不开端口，通常是被其他程序占用——例如本机 COM3 曾被 `SSMonitorService` 占用，需释放该串口后再烧录。
 
 ## 2.1 烧录
 
@@ -129,4 +131,4 @@ idf.py build
 python main/boards/esp-550w/tools/gen_admin_page.py
 ```
 
-详细信息见 [自定义唤醒词](Wake-Word) 与 [构建与烧录](Build-and-Flash)。
+详细信息见 [自定义唤醒词](Wake-Word) 与 [构建与烧录](Build-and-Flash)。完整变更清单与已知限制见 [发布说明](Release-Notes)。

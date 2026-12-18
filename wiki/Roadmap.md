@@ -68,7 +68,19 @@
 - [x] SNTP 时间兜底与后台时区设置；（`time_sync.h/.cc`：IP 获取后启动 lwIP SNTP，默认 `ntp.aliyun.com` 每小时重同步，作为小智云端 `server_time` 的兜底；`GET/POST /api/time` 改时区/NTP/自动开关并可立即校准，配置存 NVS；配合 `patches/time-sync.patch` 统一 UTC+POSIX TZ 模型）
 - [x] 后台屏幕方向与熄屏调整；（`moss_oled_display.h/.cc`：方向 0/180°/左右镜像/上下镜像 + 无操作熄屏秒数，立即生效并掉电保存；`GET/POST /api/display`，管理页含方向分段控件与熄屏滑杆，0=常亮）
 - [x] MQTT 与 Home Assistant Discovery；（`moss_mqtt.h/.cc`：esp-mqtt 独立 worker 任务串行收发，自动重连 5s；连接后向 `<prefix>/<component>/<node>_<object>/config` 发布 retained 发现配置，HA 自动出现设备「MOSS 550W」下 16 个实体：双灯链 light、追踪/天眼/红灯 switch、云台 pan/tilt number、电量/电压/RSSI/温度/内存/运行时间 sensor、锁定 binary_sensor、重启/回中 button；状态 5s 上报 + 变化即时上报；`GET/POST /api/mqtt` 配置 Broker/账号/ClientID/Discovery 前缀）
-- [x] 美化配网界面（MOSS 550W 品牌化）；（`wifi_configuration.html` 换 MOSS 550W 品牌皮肤：与后台同一套 Apple System Colors 设计令牌、品牌头图与中英双语标题；配网热点名改为 `MOSS-550W-XXXX`，见 `patches/wifi-ap-ssid.patch` + `Esp550wBoard::GetSsidPrefix()`）
+- [x] 美化配网界面（MOSS 550W 品牌化）；（`wifi_configuration.html` 换 MOSS 550W 品牌皮肤：与后台/OTA 同一套 HUD 设计令牌、品牌头图与中英双语标题；配网热点名改为 `MOSS-550W-XXXX`，默认时区 UTC+8，见 `patches/wifi-ap-ssid.patch` + `Esp550wBoard::GetSsidPrefix()`）
+
+## 第八阶段：HUD 仪表与设备维护（V3.0-moss，已完成）
+
+- [x] 三套界面（后台 / OTA / 配网）统一 MOSS 550W 科幻 HUD 风；（深空黑 + 天眼红 + 荧光青，四角括号 / 细网格 / 径向光晕）
+- [x] 电量圆形仪表盘；（SVG 环 + 48 格刻度，取 `battery.level / charging / mv`，后端无电流字段故不显示瓦数）
+- [x] Wi-Fi 信号雷达扫描；（`system.wifi_rssi` dBm 驱动，同心网格 + 旋转扫描扇 + 强度弧，分级着色）
+- [x] 云台双轴刻度罗盘；（`motor.horizontal / vertical` 浮点度驱动，水平 360° / 垂直 ±90°）
+- [x] 运行时间 / 堆内存双环；（`system.uptime` + `heap_free_kb / heap_total_kb`，后端补真实总量字段）
+- [x] 后台卡片重排；（天眼置顶 → 设备状态 → 系统与版本 → 识别 → 控制 → 视觉与系统 → 系统维护）
+- [x] 天眼开启即弹观看页；（同步抢占弹窗上下文 + 自动弹窗开关，偏好存 localStorage）
+- [x] 恢复出厂设置；（`POST /api/factory/reset`，白名单清 7 个 MOSS NVS 命名空间，保留配网/云端绑定/出厂信息/运动密码，输入 `FACTORY` 双重确认）
+- [x] IDF v6.1.1 编译通过并发布 v3.0-moss 固件包 / 源码包；（`release_build.ps1` 一键打包，GitHub Releases 发布）
 
 ## 实施记录
 
@@ -86,6 +98,8 @@
 | 2026-12-17 | 真机首启崩溃修复 | 提交 `34ff39f`：①板级构造提前 `esp_netif_init`/事件循环，修复 `tcpip_send_msg_wait_sem` 断言；②httpd 控制端口冲突（32768 留给配网组件，32769~32771 分给后台/天眼/OTA），修复配网页 abort；真机 COM3 实测启动至配网模式稳定运行 |
 | 2026-12-17 | 真机硬件项核对（GPIO/串口日志） | 27 信号 GPIO 全部与原理图/反编译一致；OLED、I2S、HC595 初始化通过。发现：①OV2640 探测失败 `0x106 ESP_ERR_NOT_SUPPORTED`（排线/供电 LDO_CE/SCCB 待查，影响天眼）；②IDF v6 下 mDNS 不可用，`moss-admin.local` 解析失败需用 IP 访问；③WS2812 数量冲突（固件 4+2=6 vs BOM 3+2=5）待裁决 |
 | 2026-12-17 | WS2812 数量反编译裁决并修正 | 反编译全量检索：原厂唯一灯带初始化 `FUN_4201b53c(0x30,2,0)` → GPIO48×2（4020 红灯 FMLED4/5）；GPIO7×3（2020 FMLED1-3）为 V3.0 新增、V2.1 固件未驱动。`config.h` 修正为 2+3=5 颗（原 4+2=6），ws2812_led 注释同步；主机测试全过 |
+| 2026-12-18 | 后台 HUD 化与设备维护 | 三套界面统一 MOSS 科幻风；新增电量环 / Wi-Fi 雷达 / 双轴罗盘 / 运行·内存双环；天眼置顶与自动弹窗；恢复出厂（白名单清 NVS）。静态验证发现 RSSI 负 dBm 判断 bug 并修复；后端补 `heap_total_kb` 真实字段 |
+| 2026-12-18 | 编译与发布 | IDF v6.1.1 编译通过（`xiaozhi.bin` 4,481,504 B，app 余 28%）。**编译期发现** `nvs_erase_namespace` 在 IDF v6 不存在，改 `nvs_erase_all` 修复（`f23e817`）。一键发布脚本 `release_build.ps1` + 源码打包脚本，产出固件包 4.59MB / 源码包 23.3MB；打 `v3.0-moss` 标签发布到 GitHub Releases（`aca0137`） |
 
 ## 未完成项（阻塞原因）
 
@@ -95,6 +109,7 @@
   视觉板 LDO_CE 供电、SCCB 共用 I2C；修复后才能做天眼/追踪/稳定性测试。
 - **IDF v6 下 mDNS 不可用**：`moss-admin.local` 无法解析，后台暂用 IP 访问；待上游 mdns 组件适配。
 - **OV2640 稳定性测试 / 真机长时间稳定性验证**：需实物板连续运行观察（摄像头推流、MQTT 重连、NVS 写入寿命等）。
+- **最新 v3.0-moss UI/HUD 改动待烧录验证**：固件包已编译并发布，但本机 COM3 曾被 `SSMonitorService` 占用，尚未烧录到真机；释放串口后按发布包 `FLASH.txt` 烧录即可。
 
 ## 非目标
 

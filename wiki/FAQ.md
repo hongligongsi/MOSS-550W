@@ -24,6 +24,10 @@ MOSS 人格配置在小智云端智能体中，不在 ESP32 固件里。本地�
 
 需要先确认硬件版本、模组、引脚和电源设计。当前骨架按 ESP32-S3 N16R8 和公开引脚映射编写，真机烧录前应逐项核对。
 
+### 有编译好的固件可以直接烧吗？
+
+有。[v3.0-moss 发布页](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss)提供可烧录固件包（5 个 bin + `manifest.json` + `FLASH.txt`）和源码包。下载固件包解压后按 `FLASH.txt` 里的命令烧录即可，无需自己搭建 IDF 环境。
+
 ## 编译
 
 ### 为什么 IDF 5.x 编译失败？
@@ -58,6 +62,14 @@ endif()
 - `json`
 
 并在 `menuconfig` 中启用 mDNS。
+
+### Windows 下 `idf.py` 报不支持 Git Bash 怎么办？
+
+ESP-IDF v6 不支持 MSYS/Git Bash。请打开桌面 `ESP-IDF v6.1.1.lnk`（它加载 `D:\Espressif\idf_shell.ps1`），在 PowerShell 中执行 `idf.py`；或在 PowerShell 中先 `. 'D:\Espressif\idf_shell.ps1'` 再操作。
+
+### 编译报 `nvs_erase_namespace` 未声明？
+
+IDF v6 没有这个 API。恢复出厂设置改用 `nvs_erase_all`（打开 namespace 后清空当前 namespace 全部键值），见 `admin_server.cc` 的 `POST /api/factory/reset`。
 
 ## 电机
 
@@ -110,7 +122,7 @@ endif()
 - 摄像头不可用；
 - 80 端口被配网服务占用。
 
-访问 `http://moss-admin.local/status` 查看推流状态，或关闭后台预览释放客户端名额。
+访问 `http://<设备IP>/status` 查看推流状态，或关闭后台预览释放客户端名额。
 
 ### 天眼红灯不灭
 
@@ -161,7 +173,7 @@ endif()
 
 ### `moss-admin.local` 打不开
 
-尝试使用设备 IP：
+这是预期行为：IDF v6 下 mDNS 组件不可用，该域名无法解析。请直接使用串口日志打印的设备 IP：
 
 ```text
 http://<设备IP>:8080
@@ -170,6 +182,18 @@ http://<设备IP>:8080
 ### 后台默认口令是什么？
 
 默认口令为 `moss-550w`（`ADMIN_DEFAULT_PASSWORD`），首次启动写入 NVS 并打印告警日志。登录后请立即通过 `POST /api/password` 或后台修改。后台已内置会话 token、CSRF 校验、`lan_only` 来源 IP 限制与只读模式，但仍建议仅用于可信局域网。
+
+### 恢复出厂设置会清掉什么？
+
+只清 MOSS 自建的 7 个配置命名空间：后台口令、唤醒词、相机参数、电机预设/基准、时区/NTP、MQTT、OLED 设置。**保留** Wi-Fi 配网凭据、云端绑定（`sys_activation`）、出厂硬件信息（`factory`）与运动控制密码（`sys_pwd`）。所以恢复后设备不会掉线、不用重新配网，只是 MOSS 配置与后台口令回到默认 `moss-550w`。需在后台输入 `FACTORY` 二次确认。
+
+### 点「开启天眼」没弹大窗？
+
+默认会弹，偏好可能被关掉了：检查天眼卡片里的「开启时自动弹大窗」开关是否打开。若浏览器拦截了弹窗，后台会 toast 提示改点「直播页」按钮——这是等价的兜底入口。卡片内的小预览始终显示，不依赖弹窗。
+
+### 后台状态全是 `—`？
+
+说明页面没有连到设备后端。若是用浏览器直接打开本地 `admin_page.html` 静态预览，需在顶部「设备地址」栏填入 `192.168.x.x:8080` 并点连接；由设备 `:8080` 托管时则自动同源取数。这不是页面故障。
 
 ## 激活
 
