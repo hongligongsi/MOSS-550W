@@ -182,13 +182,18 @@
   }
 
   /* ---- 卡片网格（Inset Grouped） ---- */
-  /* align-items:start：卡片按内容高度伸缩，避免等高拉伸让内容少的卡片留大片空白 */
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;align-items:start}
+  /* 同行卡片等高（grid 默认 stretch）：两列底部齐平，视觉整齐。
+     内容少的卡片由 .card > :last-child 沉底吸收留白，不会堆在底部成一大块空白。 */
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
   .card{
     background:var(--card);border:1px solid var(--line);
     border-radius:var(--radius);padding:18px;box-shadow:var(--shadow);
+    display:flex;flex-direction:column;      /* 让末尾元素可沉底 */
     transition:background .25s ease,border-color .25s ease;
   }
+  /* 卡片最后一个直接子元素沉底：把等高产生的多余空间均匀吸收到内容与说明之间。
+     用 !important 覆盖个别元素的内联 margin-top，保证沉底效果一致。 */
+  .card > :last-child{margin-top:auto !important}
   .card h3{
     font-size:1rem;margin:0 0 15px;font-weight:600;letter-spacing:-.2px;
     display:flex;align-items:center;gap:9px;
