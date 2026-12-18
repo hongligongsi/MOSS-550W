@@ -885,7 +885,8 @@ esp_err_t HandleFactoryReset(httpd_req_t* req) {
         nvs_handle_t h;
         esp_err_t err = nvs_open(ns, NVS_READWRITE, &h);
         if (err != ESP_OK) { ++failed; continue; }
-        err = nvs_erase_namespace(h);
+        // IDF v6 没有 nvs_erase_namespace；nvs_erase_all 即清空当前 namespace 的全部键值
+        err = nvs_erase_all(h);
         if (err == ESP_OK) err = nvs_commit(h);
         if (err != ESP_OK) ++failed;
         nvs_close(h);
