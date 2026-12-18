@@ -84,7 +84,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   body{
     background:var(--bg);color:var(--ink);
     font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro SC","PingFang SC","Helvetica Neue","Microsoft YaHei",sans-serif;
-    font-size:15px;line-height:1.47;
+    font-size:0.9375rem;line-height:1.47;
     padding:0 16px calc(44px + env(safe-area-inset-bottom));
     -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
     transition:background .25s ease,color .25s ease;
@@ -97,26 +97,26 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     width:46px;height:46px;flex:none;border-radius:13px;
     background:linear-gradient(145deg,#3a3a3c,#1d1d1f);
     color:#fff;display:grid;place-items:center;
-    font-size:19px;font-weight:700;letter-spacing:.5px;
+    font-size:1.1875rem;font-weight:700;letter-spacing:.5px;
     box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 2px 6px rgba(0,0,0,.16);
   }
   .head-text{min-width:0}
-  h1{font-size:28px;line-height:1.15;margin:0;font-weight:700;letter-spacing:-.6px}
-  .sub{color:var(--ink-2);font-size:13px;margin-top:3px;
+  h1{font-size:1.75rem;line-height:1.15;margin:0;font-weight:700;letter-spacing:-.6px}
+  .sub{color:var(--ink-2);font-size:0.8125rem;margin-top:3px;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:52vw}
   .head-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
   .pill{
     display:inline-flex;align-items:center;gap:6px;
-    font-size:12px;font-weight:600;padding:6px 12px;border-radius:999px;
+    font-size:0.75rem;font-weight:600;padding:6px 12px;border-radius:999px;
     background:var(--tint-blue);color:var(--blue);white-space:nowrap;
     transition:background .2s,color .2s;
   }
   .pill .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
   .pill.off{background:var(--fill);color:var(--gray)}
   .icon-btn{
-    width:36px;height:36px;flex:none;border:0;border-radius:50%;
+    width:44px;height:44px;flex:none;border:0;border-radius:50%;
     background:var(--fill);color:var(--ink-2);cursor:pointer;
-    display:grid;place-items:center;font-size:17px;line-height:1;
+    display:grid;place-items:center;font-size:1.0625rem;line-height:1;
     transition:background .15s,transform .15s;
   }
   .icon-btn:hover{background:var(--fill-2)}
@@ -129,17 +129,17 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     border-radius:var(--radius-sm);padding:7px 8px 7px 13px;
     box-shadow:var(--shadow);
   }
-  .connectbar .search-ico{color:var(--gray);font-size:15px;flex:none}
+  .connectbar .search-ico{color:var(--gray);font-size:0.9375rem;flex:none}
   .connectbar input{
     flex:1;min-width:0;border:0;background:transparent;
-    font-size:14px;color:var(--ink);outline:none;font-family:inherit;
+    font-size:0.875rem;color:var(--ink);outline:none;font-family:inherit;
   }
   .connectbar input::placeholder{color:var(--ink-3)}
   .connectbar button{flex:none;padding:8px 16px}
 
   /* ---- 分组标题（iOS Section Header） ---- */
   .section-title{
-    font-size:12px;font-weight:600;letter-spacing:.4px;
+    font-size:0.75rem;font-weight:600;letter-spacing:.4px;
     color:var(--ink-3);text-transform:uppercase;
     margin:22px 6px 9px;
   }
@@ -151,13 +151,13 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     border-radius:var(--radius);padding:18px;box-shadow:var(--shadow);
     transition:background .25s ease,border-color .25s ease;
   }
-  .card h2{
-    font-size:16px;margin:0 0 15px;font-weight:600;letter-spacing:-.2px;
+  .card h3{
+    font-size:1rem;margin:0 0 15px;font-weight:600;letter-spacing:-.2px;
     display:flex;align-items:center;gap:9px;
   }
-  .card h2 .ico{
+  .card h3 .ico{
     width:26px;height:26px;flex:none;border-radius:8px;
-    display:grid;place-items:center;font-size:14px;
+    display:grid;place-items:center;font-size:0.875rem;
     background:var(--fill);color:var(--ink);
   }
   .dot-live{width:8px;height:8px;border-radius:50%;background:var(--green);
@@ -170,13 +170,13 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     background:var(--fill);border-radius:var(--radius-sm);
     padding:10px 12px;min-width:0;
   }
-  .stat .k{font-size:11px;color:var(--ink-2);letter-spacing:.2px;
+  .stat .k{font-size:0.6875rem;color:var(--ink-2);letter-spacing:.2px;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .stat .v{
-    font-size:17px;font-weight:600;margin-top:3px;letter-spacing:-.2px;
+    font-size:1.0625rem;font-weight:600;margin-top:3px;letter-spacing:-.2px;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   }
-  .stat .v.small{font-size:13px;font-weight:500}
+  .stat .v.small{font-size:0.8125rem;font-weight:500}
 
   /* ---- 设置行（左右布局，iOS Settings 风格） ---- */
   .srow{
@@ -184,8 +184,8 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     padding:11px 0;border-top:1px solid var(--line);
   }
   .srow:first-of-type{border-top:0}
-  .srow .slabel{font-size:14px;color:var(--ink);min-width:0}
-  .srow .svalue{font-size:13px;color:var(--ink-2);text-align:right;
+  .srow .slabel{font-size:0.875rem;color:var(--ink);min-width:0}
+  .srow .svalue{font-size:0.8125rem;color:var(--ink-2);text-align:right;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60%}
 
   /* ---- 电量 / 进度条 ---- */
@@ -195,12 +195,12 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   .meter.low > i{background:var(--orange)}
   .meter.critical > i{background:var(--red)}
   .meter-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:7px}
-  .meter-head .pct{font-size:22px;font-weight:700;letter-spacing:-.4px}
+  .meter-head .pct{font-size:1.375rem;font-weight:700;letter-spacing:-.4px}
 
   /* ---- 控件 ---- */
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   button{
-    border:0;border-radius:9px;padding:9px 15px;font-size:13px;font-weight:600;
+    border:0;border-radius:9px;padding:12px 16px;font-size:0.8125rem;font-weight:600;
     background:var(--fill);color:var(--ink);cursor:pointer;
     font-family:inherit;transition:background .15s,transform .12s,opacity .15s;
     -webkit-user-select:none;user-select:none;
@@ -221,7 +221,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   }
   .seg button{
     flex:1;background:transparent;color:var(--ink-2);
-    padding:7px 4px;font-size:12px;font-weight:500;border-radius:7px;
+    padding:11px 8px;font-size:0.75rem;font-weight:500;border-radius:7px;
   }
   .seg button:hover{background:transparent}
   .seg button.on{
@@ -231,11 +231,11 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   /* 灯效按钮组 */
   .chips{display:flex;gap:7px;flex-wrap:wrap}
   .seg.chips{background:transparent;padding:0}
-  .seg.chips button{flex:none;background:var(--fill);color:var(--ink-2);padding:7px 13px}
+  .seg.chips button{flex:none;background:var(--fill);color:var(--ink-2);padding:11px 15px}
   .seg.chips button:hover{background:var(--fill-2)}
   .seg.chips button.on{background:var(--blue);color:#fff;box-shadow:none}
 
-  label{font-size:12px;color:var(--ink-2);display:flex;justify-content:space-between;
+  label{font-size:0.75rem;color:var(--ink-2);display:flex;justify-content:space-between;
     margin:13px 0 6px;font-weight:500}
   label span{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
   input[type=range]{
@@ -253,7 +253,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   }
   input[type=number],input[type=text],select,input[type=password]{
     width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:9px;
-    background:var(--card-2);font-size:14px;font-family:inherit;color:var(--ink);
+    background:var(--card-2);font-size:0.875rem;font-family:inherit;color:var(--ink);
     outline:none;transition:border-color .15s,box-shadow .15s;
   }
   input[type=number]:focus,input[type=text]:focus,input[type=password]:focus{
@@ -263,7 +263,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     width:100%;height:38px;border:1px solid var(--line);border-radius:9px;
     padding:3px;background:var(--card-2);cursor:pointer;
   }
-  .hint{font-size:11px;color:var(--ink-2);margin-top:11px;line-height:1.55}
+  .hint{font-size:0.6875rem;color:var(--ink-2);margin-top:11px;line-height:1.55}
   .preview{
     width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:11px;
     background:#000;margin-bottom:10px;display:block;
@@ -275,6 +275,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     position:relative;display:inline-block;width:46px;height:28px;flex:none;margin:0;
   }
   .switch input{opacity:0;width:0;height:0;position:absolute}
+  .switch::after{content:"";position:absolute;inset:-8px -3px;cursor:pointer}
   .switch i{
     position:absolute;inset:0;border-radius:14px;background:var(--fill-2);
     transition:background .2s ease;cursor:pointer;
@@ -294,7 +295,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   }
   .track-state .pulse{width:10px;height:10px;border-radius:50%;background:var(--gray);flex:none}
   .track-state.live .pulse{background:var(--green);animation:breathe 1.8s ease-in-out infinite}
-  .track-state .txt{font-size:13px;color:var(--ink);font-weight:500}
+  .track-state .txt{font-size:0.8125rem;color:var(--ink);font-weight:500}
   @keyframes breathe{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.82)}}
   @media (prefers-reduced-motion:reduce){
     *{transition:none!important;animation:none!important}
@@ -305,18 +306,18 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     position:fixed;left:50%;bottom:calc(28px + env(safe-area-inset-bottom));
     transform:translateX(-50%) translateY(16px);
     background:rgba(28,28,30,.92);color:#fff;
-    padding:11px 22px;border-radius:999px;font-size:13px;font-weight:500;
+    padding:11px 22px;border-radius:999px;font-size:0.8125rem;font-weight:500;
     opacity:0;pointer-events:none;transition:opacity .22s,transform .22s;
     z-index:99;backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);
     box-shadow:0 8px 30px rgba(0,0,0,.2);max-width:86vw;text-align:center;
   }
   #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
-  .foot{text-align:center;color:var(--ink-3);font-size:11px;margin:28px 0 8px}
+  .foot{text-align:center;color:var(--ink-3);font-size:0.6875rem;margin:28px 0 8px}
 
   @media(max-width:520px){
     body{padding-left:12px;padding-right:12px}
-    h1{font-size:24px}
-    .logo{width:40px;height:40px;border-radius:11px;font-size:16px}
+    h1{font-size:1.5rem}
+    .logo{width:40px;height:40px;border-radius:11px;font-size:1rem}
     .sub{max-width:44vw}
     .grid{grid-template-columns:1fr}
     .card{padding:16px}
@@ -346,11 +347,11 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   </div>
 
   <!-- ============ 概览 ============ -->
-  <div class="section-title">概览</div>
+  <h2 class="section-title">概览</h2>
   <div class="grid">
     <!-- 设备状态 -->
     <section class="card">
-      <h2><span class="dot-live" id="stateDot"></span> 设备状态</h2>
+      <h3><span class="dot-live" id="stateDot"></span> 设备状态</h3>
       <div class="stats">
         <div class="stat"><div class="k">当前状态</div><div class="v" id="devState">—</div></div>
         <div class="stat"><div class="k">语音检测</div><div class="v" id="voice">—</div></div>
@@ -359,7 +360,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
       </div>
       <div style="margin-top:16px">
         <div class="meter-head">
-          <span style="font-size:12px;color:var(--ink-2)">电池电量</span>
+          <span style="font-size:0.75rem;color:var(--ink-2)">电池电量</span>
           <span class="pct" id="batPct">—</span>
         </div>
         <div class="meter" id="batMeter"><i id="batBar" style="width:0%"></i></div>
@@ -369,7 +370,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
 
     <!-- 系统与版本 -->
     <section class="card">
-      <h2><span class="ico">⌘</span> 系统与版本</h2>
+      <h3><span class="ico">⌘</span> 系统与版本</h3>
       <div class="srow"><span class="slabel">固件版本</span><span class="svalue" id="fwVer">—</span></div>
       <div class="srow"><span class="slabel">硬件版本</span><span class="svalue" id="hwVer">—</span></div>
       <div class="srow"><span class="slabel">芯片</span><span class="svalue" id="chip">—</span></div>
@@ -383,11 +384,11 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   </div>
 
   <!-- ============ 智能 ============ -->
-  <div class="section-title">智能</div>
+  <h2 class="section-title">智能</h2>
   <div class="grid">
     <!-- 唤醒词 -->
     <section class="card">
-      <h2><span class="ico">◉</span> 唤醒词</h2>
+      <h3><span class="ico">◉</span> 唤醒词</h3>
       <label for="wwPinyin">拼音（空格分隔）<span>MultiNet</span></label>
       <input type="text" id="wwPinyin" placeholder="mo si" autocomplete="off" spellcheck="false">
       <label for="wwDisplay">唤醒显示文本</label>
@@ -403,7 +404,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
 
     <!-- 人形追踪 -->
     <section class="card">
-      <h2><span class="ico">◎</span> 人形追踪</h2>
+      <h3><span class="ico">◎</span> 人形追踪</h3>
       <div class="track-state" id="trackState">
         <span class="pulse"></span>
         <span class="txt" id="trackStateTxt">未开启</span>
@@ -432,11 +433,11 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   </div>
 
   <!-- ============ 控制 ============ -->
-  <div class="section-title">控制</div>
+  <h2 class="section-title">控制</h2>
   <div class="grid">
     <!-- 灯效 -->
     <section class="card">
-      <h2><span class="ico">✳</span> 灯效</h2>
+      <h3><span class="ico">✳</span> 灯效</h3>
       <label>灯链</label>
       <div class="seg" id="ledChainBtns">
         <button data-t="main" class="on">主灯链（GPIO48 ×4）</button>
@@ -471,7 +472,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
 
     <!-- 云台 -->
     <section class="card">
-      <h2><span class="ico">✥</span> 云台姿态</h2>
+      <h3><span class="ico">✥</span> 云台姿态</h3>
       <label>电机轴</label>
       <div class="seg" id="axisBtns">
         <button data-a="h" class="on">水平</button>
@@ -499,11 +500,11 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
   </div>
 
   <!-- ============ 视觉与系统 ============ -->
-  <div class="section-title">视觉与系统</div>
+  <h2 class="section-title">视觉与系统</h2>
   <div class="grid">
     <!-- 时间校准 -->
     <section class="card">
-      <h2><span class="ico">◷</span> 时间校准</h2>
+      <h3><span class="ico">◷</span> 时间校准</h3>
       <div class="srow"><span class="slabel">设备本地时间</span><span class="svalue" id="timeNow">—</span></div>
       <div class="srow"><span class="slabel">对时状态</span><span class="svalue" id="timeState">读取中…</span></div>
       <label for="tzSelect">时区</label>
@@ -523,7 +524,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
 
     <!-- OLED 屏幕 -->
     <section class="card">
-      <h2><span class="ico">▣</span> OLED 屏幕</h2>
+      <h3><span class="ico">▣</span> OLED 屏幕</h3>
       <label>显示方向</label>
       <div class="seg" id="orientSeg">
         <button data-o="0" class="on">正常</button>
@@ -539,7 +540,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
 
     <!-- Home Assistant (MQTT) -->
     <section class="card">
-      <h2><span class="ico">⇄</span> Home Assistant</h2>
+      <h3><span class="ico">⇄</span> Home Assistant</h3>
       <div class="srow">
         <span class="slabel">启用 MQTT</span>
         <label class="switch"><input type="checkbox" id="mqttEnabled"><i></i></label>
@@ -562,7 +563,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     </section>
 
     <section class="card">
-      <h2><span class="ico">◉</span> 天眼</h2>
+      <h3><span class="ico">◉</span> 天眼</h3>
       <div class="row" style="margin-top:0">
         <button class="wide" id="skyBtn">开启天眼</button>
       </div>
