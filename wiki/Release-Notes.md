@@ -4,7 +4,7 @@
 - **代码提交**：以 `f23e817` 为基准（`fix(build): IDF v6 无 nvs_erase_namespace，改用 nvs_erase_all`）
 - **编译环境**：ESP-IDF v6.1.1 / ESP32-S3 / 分区表 `partitions/v2/16m_550w.csv`
 - **产物**：`xiaozhi.bin` = 0x4461E0（4,481,504 字节），app 分区剩余 28%
-- **发布包**：固件包 `MOSS-550W-v3.0-moss-f23e817.zip`（4.59 MB）、源码包 `MOSS-550W-v3.0-moss-source-f23e817.zip`（23.3 MB），均位于仓库 `releases/` 目录（不入库）
+- **发布包**：固件包 `MOSS-550W-v3.0-moss-f23e817.zip`（4.59 MB）、源码包 `MOSS-550W-v3.0-moss-source-f23e817.zip`（23.3 MB），已作为 `v3.0-moss` Release 附件发布在本仓库 Releases 页面；本地生成目录 `releases/` 不入库
 
 ## 本次发布包含
 
