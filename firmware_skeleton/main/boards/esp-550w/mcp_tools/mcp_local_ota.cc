@@ -38,8 +38,10 @@
 #include <freertos/task.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -183,9 +185,33 @@ struct OtaCtx {
     std::string ota_slot_name;          // 目标 OTA 分区名（ota_0 / ota_1）
     std::string last_error;             // 最近一次失败原因（供 /status 查询）
     std::string last_version;           // 最近一次成功上传的固件版本
+    ota_logic::ImageInfo image_info;      // 当前镜像头元数据
+    const esp_partition_t* target = nullptr;
+    mbedtls_md_context_t sha_ctx{};
+    bool sha_ctx_active = false;
+    bool verify_sha = false;
+    std::string expected_sha256;
 };
 
 OtaCtx g_ctx;
+std::mutex g_session_mutex;
+
+void SessionAbortLocked() {
+    if (g_ctx.ota_handle != 0) {
+        esp_ota_abort(g_ctx.ota_handle);
+        g_ctx.ota_handle = 0;
+    }
+    if (g_ctx.sha_ctx_active) {
+        mbedtls_md_free(&g_ctx.sha_ctx);
+        g_ctx.sha_ctx_active = false;
+    }
+    g_ctx.ota_active = false;
+    g_ctx.ota_written = 0;
+    g_ctx.ota_total = 0;
+    g_ctx.target = nullptr;
+    g_ctx.verify_sha = false;
+    g_ctx.expected_sha256.clear();
+}
 
 // ---------------------------------------------------------------------------
 // 读取可选请求头（不存在时返回 false）
@@ -307,140 +333,99 @@ esp_err_t HandleOtaStatus(httpd_req_t* req) {
     cJSON* root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddBoolToObject(root, "running", g_ctx.running);
-    cJSON_AddBoolToObject(root, "ota_active", g_ctx.ota_active);
+    bool active = false;
+    size_t written = 0, total = 0;
+    LocalOtaSessionProgress(active, written, total);
+    cJSON_AddBoolToObject(root, "ota_active", active);
 
     // 升级进度：前端可在上传期间轮询此接口显示设备端真实写入百分比
-    const size_t total = g_ctx.ota_total;
-    const size_t written = g_ctx.ota_written;
     const int percent = total > 0 ? static_cast<int>(written * 100 / total) : 0;
     cJSON_AddNumberToObject(root, "ota_written", static_cast<double>(written));
     cJSON_AddNumberToObject(root, "ota_total", static_cast<double>(total));
     cJSON_AddNumberToObject(root, "ota_percent", percent);
-    cJSON_AddStringToObject(root, "ota_slot", g_ctx.ota_slot_name.c_str());
+    const std::string slot = LocalOtaSessionSlot();
+    const std::string last_error = LocalOtaSessionError();
+    cJSON_AddStringToObject(root, "ota_slot", slot.c_str());
     cJSON_AddStringToObject(root, "channel", OTA_CHANNEL_NAME);
     cJSON_AddStringToObject(root, "board", ESP550W_BOARD_TYPE);
-    cJSON_AddStringToObject(root, "last_error", g_ctx.last_error.c_str());
+    cJSON_AddStringToObject(root, "last_error", last_error.c_str());
     cJSON_AddStringToObject(root, "ip", LocalIpStr().c_str());
     return SendJsonOta(req, root);
 }
 
+// CORS 预检：电脑托管页需跨域 POST 固件与自定义 SHA/强制版本请求头。
+esp_err_t HandleOtaOptions(httpd_req_t* req) {
+    httpd_resp_set_status(req, "204 No Content");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Headers",
+                       "Content-Type, X-OTA-Force, X-Firmware-SHA256");
+    httpd_resp_set_hdr(req, "Access-Control-Max-Age", "86400");
+    httpd_resp_set_hdr(req, "Content-Length", "0");
+    return httpd_resp_send(req, nullptr, 0);
+}
+
 // ---------------------------------------------------------------------------
-// POST /upload —— 固件上传 + esp_ota 写入 + 自动重启
-// 流程：
-//   1. esp_ota_get_next_update_partition() → 拿到 OTA 分区对里没跑的那个
-//   2. esp_ota_begin(partition, OTA_SIZE_UNKNOWN, &handle) 开始写入
-//   3. 循环 httpd_req_recv() 收数据，每次 esp_ota_write(handle, chunk, len)
-//   4. esp_ota_end(handle) 完成（校验 + 标记下一次启动分区）
-//   5. esp_restart() 重启生效
-// 注意：Content-Length 从请求头读；若客户端未发送则每次 recv 4KB 循环到断。
-//       HTTP POST Body 上限由 httpd 配置的 recv_wait_timeout 和 chunk 大小共同决定，
-//       大文件分块上传，不能一次性 load 到堆上。
+// POST /upload —— 固件上传（HTTP 层）：校验与 esp_ota 写入统一走文件尾部的
+//   LocalOtaSession* 会话 API（后台 /api/ota/upload 复用同一套内核），本函数只负责
+//   收流与回响应。流程：首 288 字节 → Begin（校验+begin+写头）→ 4KB 循环收/写 →
+//   Finish（SHA256/esp_ota_end/切分区）→ 回 JSON → 1 秒后重启。
 // ---------------------------------------------------------------------------
+// HTTP 状态码 → 原因短语（会话校验失败统一映射）
+const char* StatusText(int status) {
+    switch (status) {
+        case 409: return "409 Conflict";
+        case 413: return "413 Payload Too Large";
+        case 500: return "500 Internal Server Error";
+        case 503: return "503 Service Unavailable";
+        default:  return "400 Bad Request";
+    }
+}
+
 esp_err_t HandleUpload(httpd_req_t* req) {
-    if (g_ctx.ota_active) {
+    if (LocalOtaSessionActive()) {
         httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
         return httpd_resp_send(req, "OTA already in progress", HTTPD_RESP_USE_STRLEN);
     }
 
-    auto fail = [req](const char* status, const char* msg) -> esp_err_t {
-        g_ctx.last_error = msg;
-        httpd_resp_set_status(req, status);
-        return httpd_resp_send(req, msg, HTTPD_RESP_USE_STRLEN);
+    auto fail = [&](int st, const std::string& msg) -> esp_err_t {
+        LocalOtaSessionSetError(msg);
+        httpd_resp_set_status(req, StatusText(st));
+        // 电脑端托管页跨域推送时浏览器会读这些响应，统一放行
+        httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+        return httpd_resp_send(req, msg.c_str(), HTTPD_RESP_USE_STRLEN);
     };
 
     int content_len = req->content_len;  // HTTPD_DEFAULT_CONFIG 已默认带 Content-Length 解析
-    if (content_len <= 0) {
-        return fail("400 Bad Request", "missing Content-Length");
+    if (content_len < static_cast<int>(ota_logic::kMinImageSize)) {
+        return fail(400, "firmware image is too small or Content-Length is missing");
     }
 
-    // 1. 确定目标分区
-    const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
-    if (!target) {
-        ESP_LOGE(TAG, "no next OTA partition found");
-        return fail("503 Service Unavailable", "no OTA partition");
-    }
-
-    // 2. 大小校验：不得小于镜像头最小长度，不得超过目标分区容量
-    if (!ota_logic::SizeFits(static_cast<size_t>(content_len), target->size)) {
-        ESP_LOGE(TAG, "image size %d invalid for partition %u", content_len,
-                 static_cast<unsigned>(target->size));
-        return fail("413 Payload Too Large", "firmware size out of range for OTA partition");
-    }
-
-    // 3. 先收前 288 字节做镜像头解析（此时尚未擦写分区，校验失败无副作用）
-    std::vector<uint8_t> head(ota_logic::kMinImageSize);
-    if (!RecvExact(req, reinterpret_cast<char*>(head.data()), head.size())) {
-        return fail("400 Bad Request", "connection lost while reading image header");
-    }
-    const ota_logic::ImageInfo info = ota_logic::ParseImageHeader(head.data(), head.size());
-    if (!info.valid) {
-        ESP_LOGE(TAG, "invalid image header (magic/app_desc)");
-        return fail("400 Bad Request", "invalid firmware image header");
-    }
-
-    // 4. 板型隔离：工程名必须匹配本固件，避免刷入官方板型或其他板型固件
-    if (info.project_name != FW_PROJECT_NAME) {
-        ESP_LOGE(TAG, "project mismatch: got '%s', expect '%s'",
-                 info.project_name.c_str(), FW_PROJECT_NAME);
-        return fail("400 Bad Request", "firmware project name mismatch (not this board)");
-    }
-
-    // 5. 版本校验：拒绝同版本/降级，除非显式带 X-OTA-Force: 1
+    // 可选请求头：X-OTA-Force: 1（同版本/降级强制）、X-Firmware-SHA256（整包校验）
     bool force = false;
     std::string header_value;
     if (GetHeaderValue(req, "X-OTA-Force", header_value) && header_value == "1") force = true;
-    const std::string current_version = RunningVersion();
-    if (!force && !info.version.empty() &&
-        ota_logic::CompareVersions(info.version, current_version) <= 0) {
-        ESP_LOGW(TAG, "reject version %s (current %s)", info.version.c_str(), current_version.c_str());
-        return fail("409 Conflict",
-                    "firmware version is not newer than running version (use X-OTA-Force: 1)");
-    }
-
-    // 可选整包 SHA256 校验（请求头 X-Firmware-SHA256，64 位十六进制）
     std::string expected_sha256;
-    const bool verify_sha = GetHeaderValue(req, "X-Firmware-SHA256", expected_sha256) &&
-                            expected_sha256.size() == 64;
-    // 用通用 MD 接口做流式 SHA256（IDF v6 兼容）
-    mbedtls_md_context_t sha_ctx;
-    const mbedtls_md_info_t* sha_info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-    if (verify_sha) {
-        mbedtls_md_init(&sha_ctx);
-        mbedtls_md_setup(&sha_ctx, sha_info, 0);
-        mbedtls_md_starts(&sha_ctx);
+    GetHeaderValue(req, "X-Firmware-SHA256", expected_sha256);
+
+    // 先收前 288 字节镜像头（此时尚未擦写分区，校验失败无副作用）
+    std::vector<uint8_t> head(ota_logic::kMinImageSize);
+    if (!RecvExact(req, reinterpret_cast<char*>(head.data()), head.size())) {
+        return fail(400, "connection lost while reading image header");
     }
 
-    ESP_LOGI(TAG, "OTA upload start: %d bytes, image '%s' v%s (%s %s) -> %s",
-             content_len, info.project_name.c_str(), info.version.c_str(),
-             info.date.c_str(), info.time.c_str(), target->label);
-
-    // 6. 开始 OTA 写入
-    g_ctx.last_error.clear();
-    g_ctx.ota_active = true;
-    g_ctx.ota_total = static_cast<size_t>(content_len);
-    g_ctx.ota_written = 0;
-    g_ctx.ota_slot_name = target->label[0] ? target->label : std::string("?");
-
-    esp_err_t rc = esp_ota_begin(target, OTA_SIZE_UNKNOWN, &g_ctx.ota_handle);
-    if (rc != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ota_begin failed: 0x%x", rc);
-        g_ctx.ota_active = false;
-        g_ctx.ota_handle = 0;
-        if (verify_sha) mbedtls_md_free(&sha_ctx);
-        return fail("500 Internal Server Error", "ota begin failed");
+    std::string err;
+    int status = 400;
+    if (!LocalOtaSessionBegin(static_cast<size_t>(content_len), head.data(), head.size(),
+                              force, expected_sha256,
+                              status, err)) {
+        return fail(status, err);
     }
 
-    // 7. 分块写入（header 已读，先写回头部再继续收）
-    size_t remaining = static_cast<size_t>(content_len);
-    auto write_chunk = [&](const uint8_t* data, size_t len) -> bool {
-        if (esp_ota_write(g_ctx.ota_handle, data, len) != ESP_OK) return false;
-        if (verify_sha) mbedtls_md_update(&sha_ctx, data, len);
-        remaining -= len;
-        g_ctx.ota_written += len;
-        return true;
-    };
-
-    bool write_ok = write_chunk(head.data(), head.size());
+    // Begin 完成无副作用校验与分区准备；完整镜像流从头部开始送入会话。
+    bool write_ok = LocalOtaSessionWrite(head.data(), head.size());
+    size_t remaining = static_cast<size_t>(content_len) - head.size();
     constexpr size_t kChunk = 4096;
     std::vector<uint8_t> buf(kChunk);
     while (write_ok && remaining > 0) {
@@ -448,78 +433,44 @@ esp_err_t HandleUpload(httpd_req_t* req) {
         int got = httpd_req_recv(req, reinterpret_cast<char*>(buf.data()), want);
         if (got == HTTPD_SOCK_ERR_TIMEOUT) continue;
         if (got <= 0) { write_ok = false; break; }
-        write_ok = write_chunk(buf.data(), static_cast<size_t>(got));
+        write_ok = LocalOtaSessionWrite(buf.data(), static_cast<size_t>(got));
+        remaining -= static_cast<size_t>(got);
         // 每写入约 64KB 打一条进度日志
-        if (write_ok && (g_ctx.ota_written & 0xFFFF) < kChunk) {
+        bool active = false;
+        size_t written = 0, total = 0;
+        LocalOtaSessionProgress(active, written, total);
+        if (write_ok && (written & 0xFFFF) < kChunk) {
             ESP_LOGI(TAG, "ota progress: %zu / %zu (%.1f%%)",
-                     static_cast<size_t>(g_ctx.ota_written),
-                     static_cast<size_t>(g_ctx.ota_total),
-                     100.0 * g_ctx.ota_written / g_ctx.ota_total);
+                     written, total, total ? 100.0 * written / total : 0.0);
         }
     }
 
     if (!write_ok) {
-        ESP_LOGE(TAG, "upload/write failed at %zu/%zu",
-                 static_cast<size_t>(g_ctx.ota_written), static_cast<size_t>(g_ctx.ota_total));
-        esp_ota_abort(g_ctx.ota_handle);
-        g_ctx.ota_handle = 0;
-        g_ctx.ota_active = false;
-        if (verify_sha) mbedtls_md_free(&sha_ctx);
-        return fail("500 Internal Server Error", "ota write failed or connection lost");
+        size_t written = 0, total = 0;
+        LocalOtaSessionProgress(written, total);
+        ESP_LOGE(TAG, "upload/write failed at %zu/%zu", written, total);
+        LocalOtaSessionAbort();
+        return fail(500, "ota write failed or connection lost");
     }
 
-    // 8. 整包 SHA256 校验（若客户端提供）
-    std::string computed_sha;
-    if (verify_sha) {
-        uint8_t digest[32];
-        mbedtls_md_finish(&sha_ctx, digest);
-        mbedtls_md_free(&sha_ctx);
-        char hex[65];
-        for (int i = 0; i < 32; ++i) snprintf(hex + i * 2, 3, "%02x", digest[i]);
-        computed_sha.assign(hex, 64);
-        if (computed_sha != expected_sha256) {
-            ESP_LOGE(TAG, "sha256 mismatch: got %s expect %s",
-                     computed_sha.c_str(), expected_sha256.c_str());
-            esp_ota_abort(g_ctx.ota_handle);
-            g_ctx.ota_handle = 0;
-            g_ctx.ota_active = false;
-            return fail("400 Bad Request", "firmware sha256 mismatch");
-        }
-    }
-
-    // 9. 结束 OTA 并切换启动分区（失败回滚由 bootloader PENDING_VERIFY 机制兜底）
-    rc = esp_ota_end(g_ctx.ota_handle);
-    g_ctx.ota_handle = 0;
-    if (rc != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ota_end failed: 0x%x", rc);
-        g_ctx.ota_active = false;
-        return fail("500 Internal Server Error", "ota end failed (image verify failed)");
-    }
-    rc = esp_ota_set_boot_partition(target);
-    if (rc != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ota_set_boot_partition failed: 0x%x", rc);
-        g_ctx.ota_active = false;
-        return fail("500 Internal Server Error", "set boot partition failed");
-    }
+    LocalOtaResult result;
+    if (!LocalOtaSessionFinish(status, err, result)) return fail(status, err);
 
     ESP_LOGI(TAG, "OTA complete: wrote %zu bytes to %s (v%s), restarting in 1s...",
-             static_cast<size_t>(g_ctx.ota_written), g_ctx.ota_slot_name.c_str(),
-             info.version.c_str());
-    g_ctx.ota_active = false;
-    g_ctx.last_version = info.version;
+             static_cast<size_t>(content_len), result.slot.c_str(), result.version.c_str());
 
     // 10. 回 JSON 成功响应 → 1 秒后重启（让 HTTP 响应先发出去）
     cJSON* root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddStringToObject(root, "message", "OTA 升级成功，即将自动重启");
-    cJSON_AddStringToObject(root, "ota_slot", g_ctx.ota_slot_name.c_str());
-    cJSON_AddNumberToObject(root, "address", target->address);
-    cJSON_AddStringToObject(root, "project_name", info.project_name.c_str());
-    cJSON_AddStringToObject(root, "version", info.version.c_str());
-    cJSON_AddStringToObject(root, "date", info.date.c_str());
-    cJSON_AddStringToObject(root, "time", info.time.c_str());
+    cJSON_AddStringToObject(root, "ota_slot", result.slot.c_str());
+    cJSON_AddNumberToObject(root, "address", result.address);
+    cJSON_AddStringToObject(root, "project_name", result.project_name.c_str());
+    cJSON_AddStringToObject(root, "version", result.version.c_str());
+    cJSON_AddStringToObject(root, "date", result.date.c_str());
+    cJSON_AddStringToObject(root, "time", result.time.c_str());
     cJSON_AddStringToObject(root, "channel", OTA_CHANNEL_NAME);
-    if (!computed_sha.empty()) cJSON_AddStringToObject(root, "sha256", computed_sha.c_str());
+    if (!result.sha256.empty()) cJSON_AddStringToObject(root, "sha256", result.sha256.c_str());
     esp_err_t send_rc = SendJsonOta(req, root);
 
     xTaskCreate([](void*) {
@@ -563,6 +514,7 @@ esp_err_t HandleRollback(httpd_req_t* req) {
 
 // ---- URI 注册表 ----
 httpd_uri_t kOtaUris[] = {
+    { "/*",        HTTP_OPTIONS, HandleOtaOptions, nullptr },
     { "/",         HTTP_GET,   HandleOtaRoot,   nullptr },
     { "/Now",      HTTP_GET,   HandleNow,       nullptr },
     { "/upload",   HTTP_POST,  HandleUpload,    nullptr },
@@ -587,7 +539,7 @@ esp_err_t OtaServerStart() {
     cfg.server_port = 80;
     // 控制套接字端口需全局唯一（32768 配网 / 32769 后台 / 32770 天眼）
     cfg.ctrl_port = ESP_HTTPD_DEF_CTRL_PORT + 3;
-    cfg.max_uri_handlers = 8;          // 4 条 URI + 预留
+    cfg.max_uri_handlers = 8;          // 5 条业务路由 + OPTIONS + 预留
     cfg.stack_size = 6144;              // esp_ota_write 在回调内执行，栈要够
     cfg.recv_wait_timeout = 30;         // 上传大文件时延长等待（秒）
     cfg.lru_purge_enable = true;
@@ -641,11 +593,9 @@ void OtaServerStop() {
     if (!g_ctx.running) return;
 
     // 若 OTA 正在上传，先 abort 避免分区写一半断电后下次无法启动
-    if (g_ctx.ota_active && g_ctx.ota_handle) {
+    if (LocalOtaSessionActive()) {
         ESP_LOGW(TAG, "aborting in-progress OTA write");
-        esp_ota_abort(g_ctx.ota_handle);
-        g_ctx.ota_handle = 0;
-        g_ctx.ota_active = false;
+        LocalOtaSessionAbort();
     }
 
     if (g_ctx.server != nullptr) {
@@ -664,6 +614,248 @@ void OtaServerStop() {
 }
 
 }  // namespace
+
+// ============================================================================
+// Shared OTA write session (used by local OTA HTTP and the admin API)
+// ============================================================================
+bool LocalOtaSessionBegin(size_t total_size, const uint8_t* head, size_t head_len,
+                          bool force, const std::string& expected_sha256,
+                          int& status, std::string& err) {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    status = 400;
+    err.clear();
+    if (g_ctx.ota_active) {
+        status = 409;
+        err = "another OTA session is already active";
+        return false;
+    }
+    if (head == nullptr || head_len < ota_logic::kMinImageSize) {
+        err = "invalid firmware image header";
+        return false;
+    }
+    const ota_logic::ImageInfo info = ota_logic::ParseImageHeader(head, head_len);
+    if (!info.valid) {
+        err = "invalid firmware image header";
+        return false;
+    }
+    if (info.project_name != FW_PROJECT_NAME) {
+        err = "firmware project name mismatch (not this board)";
+        return false;
+    }
+    if (!force && !info.version.empty() &&
+        ota_logic::CompareVersions(info.version, RunningVersion()) <= 0) {
+        status = 409;
+        err = "firmware version is not newer than running version (use X-OTA-Force: 1)";
+        return false;
+    }
+
+    const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
+    if (target == nullptr) {
+        status = 503;
+        err = "no OTA update partition";
+        return false;
+    }
+    if (!ota_logic::SizeFits(total_size, target->size)) {
+        status = 413;
+        err = "firmware size out of range for OTA partition";
+        return false;
+    }
+
+    std::string expected = expected_sha256;
+    if (!expected.empty()) {
+        if (expected.size() != 64 || !std::all_of(expected.begin(), expected.end(),
+                [](unsigned char c) { return std::isxdigit(c) != 0; })) {
+            err = "X-Firmware-SHA256 must contain 64 hexadecimal characters";
+            return false;
+        }
+        std::transform(expected.begin(), expected.end(), expected.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    }
+
+    if (!expected.empty()) {
+        const mbedtls_md_info_t* md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+        if (md == nullptr) {
+            status = 500;
+            err = "SHA256 is unavailable";
+            return false;
+        }
+        mbedtls_md_init(&g_ctx.sha_ctx);
+        if (mbedtls_md_setup(&g_ctx.sha_ctx, md, 0) != 0 ||
+            mbedtls_md_starts(&g_ctx.sha_ctx) != 0) {
+            mbedtls_md_free(&g_ctx.sha_ctx);
+            status = 500;
+            err = "SHA256 initialization failed";
+            return false;
+        }
+        g_ctx.sha_ctx_active = true;
+    }
+
+    esp_err_t rc = esp_ota_begin(target, OTA_SIZE_UNKNOWN, &g_ctx.ota_handle);
+    if (rc != ESP_OK) {
+        if (g_ctx.sha_ctx_active) {
+            mbedtls_md_free(&g_ctx.sha_ctx);
+            g_ctx.sha_ctx_active = false;
+        }
+        g_ctx.ota_handle = 0;
+        status = 500;
+        err = "ota begin failed";
+        return false;
+    }
+
+    g_ctx.last_error.clear();
+    g_ctx.ota_total = total_size;
+    g_ctx.ota_written = 0;
+    g_ctx.ota_slot_name = target->label[0] ? target->label : "?";
+    g_ctx.target = target;
+    g_ctx.image_info = info;
+    g_ctx.expected_sha256 = expected;
+    g_ctx.verify_sha = !expected.empty();
+    g_ctx.ota_active = true;
+    ESP_LOGI(TAG, "OTA session started: %zu bytes, %s v%s -> %s",
+             total_size, info.project_name.c_str(), info.version.c_str(),
+             g_ctx.ota_slot_name.c_str());
+    status = 200;
+    return true;
+}
+
+bool LocalOtaSessionWrite(const uint8_t* data, size_t len) {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    if (!g_ctx.ota_active || g_ctx.ota_handle == 0 || (data == nullptr && len != 0)) return false;
+    if (len == 0) return true;
+    if (len > g_ctx.ota_total - g_ctx.ota_written) {
+        g_ctx.last_error = "received more data than Content-Length";
+        return false;
+    }
+    if (esp_ota_write(g_ctx.ota_handle, data, len) != ESP_OK) {
+        g_ctx.last_error = "esp_ota_write failed";
+        return false;
+    }
+    if (g_ctx.sha_ctx_active && mbedtls_md_update(&g_ctx.sha_ctx, data, len) != 0) {
+        g_ctx.last_error = "SHA256 update failed";
+        return false;
+    }
+    g_ctx.ota_written += len;
+    return true;
+}
+
+bool LocalOtaSessionFinish(int& status, std::string& err, LocalOtaResult& out) {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    status = 500;
+    err.clear();
+    if (!g_ctx.ota_active || g_ctx.ota_handle == 0) {
+        status = 409;
+        err = "no active OTA session";
+        return false;
+    }
+    if (g_ctx.ota_written != g_ctx.ota_total) {
+        status = 400;
+        err = "firmware upload is incomplete";
+        g_ctx.last_error = err;
+        SessionAbortLocked();
+        return false;
+    }
+
+    std::string digest_hex;
+    if (g_ctx.sha_ctx_active) {
+        uint8_t digest[32];
+        if (mbedtls_md_finish(&g_ctx.sha_ctx, digest) != 0) {
+            g_ctx.last_error = "SHA256 finalization failed";
+            err = g_ctx.last_error;
+            SessionAbortLocked();
+            return false;
+        }
+        char hex[65]{};
+        for (size_t i = 0; i < 32; ++i) snprintf(hex + i * 2, 3, "%02x", digest[i]);
+        digest_hex.assign(hex, 64);
+        mbedtls_md_free(&g_ctx.sha_ctx);
+        g_ctx.sha_ctx_active = false;
+        if (digest_hex != g_ctx.expected_sha256) {
+            status = 400;
+            err = "firmware sha256 mismatch";
+            g_ctx.last_error = err;
+            SessionAbortLocked();
+            return false;
+        }
+    }
+
+    const esp_ota_handle_t handle = g_ctx.ota_handle;
+    g_ctx.ota_handle = 0;
+    esp_err_t rc = esp_ota_end(handle);
+    if (rc != ESP_OK) {
+        status = 500;
+        err = "ota end failed (image verify failed)";
+        g_ctx.last_error = err;
+        g_ctx.ota_active = false;
+        g_ctx.target = nullptr;
+        return false;
+    }
+    if (g_ctx.target == nullptr || esp_ota_set_boot_partition(g_ctx.target) != ESP_OK) {
+        status = 500;
+        err = "set boot partition failed";
+        g_ctx.last_error = err;
+        g_ctx.ota_active = false;
+        g_ctx.target = nullptr;
+        return false;
+    }
+
+    out.version = g_ctx.image_info.version;
+    out.project_name = g_ctx.image_info.project_name;
+    out.date = g_ctx.image_info.date;
+    out.time = g_ctx.image_info.time;
+    out.sha256 = digest_hex;
+    out.address = g_ctx.target->address;
+    out.slot = g_ctx.ota_slot_name;
+    g_ctx.last_version = out.version;
+    g_ctx.last_error.clear();
+    g_ctx.ota_active = false;
+    g_ctx.target = nullptr;
+    g_ctx.verify_sha = false;
+    g_ctx.expected_sha256.clear();
+    status = 200;
+    return true;
+}
+
+void LocalOtaSessionAbort() {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    SessionAbortLocked();
+}
+
+bool LocalOtaSessionActive() {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    return g_ctx.ota_active;
+}
+
+void LocalOtaSessionProgress(size_t& written, size_t& total) {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    written = g_ctx.ota_written;
+    total = g_ctx.ota_total;
+}
+
+void LocalOtaSessionProgress(bool& active, size_t& written, size_t& total) {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    active = g_ctx.ota_active;
+    written = g_ctx.ota_written;
+    total = g_ctx.ota_total;
+}
+
+std::string LocalOtaSessionSlot() {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    return g_ctx.ota_slot_name;
+}
+
+std::string LocalOtaSessionError() {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    return g_ctx.last_error;
+}
+
+void LocalOtaSessionSetError(const std::string& error) {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    g_ctx.last_error = error;
+}
+
+const char* LocalOtaLastVersion() {
+    return g_ctx.last_version.c_str();
+}
 
 // ============================================================================
 // 开机确认（防止新固件启动后因未确认被 bootloader 自动回滚）

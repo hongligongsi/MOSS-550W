@@ -121,10 +121,13 @@
 
 // ---------- 版本信息 ----------
 // 集中定义，供 OTA 工具、Web 后台等统一引用，避免多处硬编码不一致。
-// FW_VERSION：本复刻固件版本（区别于作者原厂 V2.1，勿混淆）。
+// FW_VERSION：本复刻固件版本的回退值。权威来源是镜像 esp_app_desc（构建时由
+// release_build.ps1 写入 CONFIG_APP_PROJECT_VER），运行期优先读描述符
+// （见 mcp_local_ota.cc 的 RunningVersion()）；此处仅在描述符异常时兜底。
+// 每次发布请与 release_build.ps1 的 -FwVersion 保持一致。
 // HW_VERSION：对应硬件板型 V3.0（ESP32-S3-WROOM-1-N16R8）。
 #ifndef FW_VERSION
-#define FW_VERSION                "3.0.0-replica"
+#define FW_VERSION                "3.1.0"
 #endif
 #define ESP550W_HW_VERSION        "V3.0"
 

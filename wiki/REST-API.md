@@ -570,6 +570,21 @@ MCP 工具返回统一以 `[E_XXX]` 开头，便于日志与自动化测试识�
 
 ## 本地 OTA 接口（moss-ota.local）
 
+## 手动 OTA 升级
+
+Web 管理后台 `:8080` 的固件升级卡可流式上传原始 `.bin`，或提交局域网 HTTP 固件地址。所有后台端点都需要有效登录 token；POST 还需 `X-Requested-With: MOSS-Admin`，并受 LAN-only / 只读设置限制。
+
+| 方法 | 路径 | 请求 | 说明 |
+|---|---|---|---|
+| POST | `/api/ota/upload` | 原始固件流；`X-OTA-Force: 1` 可选；`X-Firmware-SHA256` 可选 | 流式上传，成功后自动重启 |
+| POST | `/api/ota/url` | JSON `{"url":"http://...","force":false}` | 设备后台任务下载并安装；仅允许 HTTP |
+| GET | `/api/ota/status` | — | 返回 `active`、`written`、`total`、`percent`、版本/分区、`rollback_available`、`last_error` |
+| POST | `/api/ota/rollback` | 空 JSON | 仅当当前固件处于 `PENDING_VERIFY` 时回滚并重启 |
+
+两种升级入口与本地 `/upload` 共用同一校验与写入会话，校验工程名 `MOSS-550W`、分区容量、递增版本（除非 force）以及可选 SHA256。URL 下载使用流式处理，不将整包放入内存。
+
+## 本地 OTA 接口（moss-ota.local）
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/` | OTA 上传页（支持进度条、回滚按钮） |

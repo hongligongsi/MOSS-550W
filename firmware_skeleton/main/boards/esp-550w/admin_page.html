@@ -881,6 +881,16 @@
 
       <!-- 系统维护独立成卡并跨整行：危险操作放到页面末尾，避免误触；
            横向排布消除 3 列网格下孤儿卡右侧的空白。id 保持不变，脚本绑定无需改动。 -->
+      <section class="card" id="otaCard">
+        <h3><span class="ico">⇧</span> 固件升级 FIRMWARE OTA</h3>
+        <div class="srow"><span class="slabel">当前版本 / 分区</span><span class="svalue" id="otaCurrent">读取中…</span></div>
+        <div class="srow"><span class="slabel">升级目标</span><span class="svalue" id="otaTarget">—</span></div>
+        <label for="otaFile">选择固件文件</label><input type="file" id="otaFile" accept=".bin,application/octet-stream">
+        <div class="row"><button class="primary wide" id="otaUpload">上传并升级</button><label><input type="checkbox" id="otaForce"> 允许同版或降级</label></div>
+        <label for="otaUrl">固件下载地址（仅 http://）</label><input type="url" id="otaUrl" placeholder="http://192.168.1.2:8080/firmware.bin">
+        <div class="row"><button class="wide" id="otaDownload">下载并升级</button><button class="danger wide" id="otaRollback" hidden>回滚</button></div>
+        <div class="bar"><i id="otaProgress"></i></div><div class="hint" id="otaStatus">等待设备状态…</div>
+      </section>
       <section class="card maintenance">
         <h3><span class="ico">⏻</span> 系统维护 SYSTEM</h3>
         <div class="maint-body">
@@ -932,7 +942,7 @@ const $ = id => document.getElementById(id);
 [
   ['天眼 SKY-EYE','camera'],['人形追踪','tracking'],['云台调整','gimbal'],
   ['OLED 屏幕','display'],['HOME ASSISTANT','home'],
-  ['系统与版本','maintenance'],['系统维护','maintenance']
+  ['系统与版本','maintenance'],['固件升级 FIRMWARE OTA','maintenance'],['系统维护','maintenance']
 ].forEach(([title,view])=>{
   const card=[...document.querySelectorAll('.view-panel .card')]
     .find(el=>el.querySelector('h3')?.textContent.includes(title));
@@ -1064,6 +1074,33 @@ async function api(path, body, _retried){
     return j;
   }catch(e){ toast('连接失败：请检查设备地址'); setConn(false); return null; }
 }
+let otaPollTimer=null;
+async function refreshOtaStatus(){
+  const s=await api('/api/ota/status'); if(!s)return;
+  $('otaCurrent').textContent=(s.current_version||'—')+' · '+(s.running_partition||'—');
+  $('otaTarget').textContent=s.target_partition||'—';
+  $('otaRollback').hidden=!s.rollback_available;
+  const p=Math.max(0,Math.min(100,s.percent||0)); $('otaProgress').style.width=p+'%';
+  $('otaStatus').textContent=s.active?`升级中 ${p}%（${Math.round((s.written||0)/1024)} / ${Math.round((s.total||0)/1024)} KB）`:s.last_error?('最近错误：'+s.last_error):'设备已就绪';
+  if(s.active&&!otaPollTimer) otaPollTimer=setInterval(refreshOtaStatus,700);
+  if(!s.active&&otaPollTimer){clearInterval(otaPollTimer);otaPollTimer=null;}
+}
+function otaHeaders(){return {'X-Auth-Token':authToken,'X-Requested-With':'MOSS-Admin','X-OTA-Force':$('otaForce').checked?'1':'0'};}
+async function otaEnsureLogin(){if(authToken)return true;return await ensureLogin();}
+$('otaUpload').onclick=async()=>{
+  const file=$('otaFile').files[0]; if(!file){toast('请先选择 .bin 固件');return;} if(!await otaEnsureLogin())return;
+  const x=new XMLHttpRequest(); x.open('POST',apiBase+'/api/ota/upload');
+  Object.entries(otaHeaders()).forEach(([k,v])=>x.setRequestHeader(k,v)); x.setRequestHeader('Content-Type','application/octet-stream');
+  x.upload.onprogress=e=>{if(e.lengthComputable)$('otaProgress').style.width=Math.round(e.loaded/e.total*100)+'%';};
+  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch{} if(x.status===200){toast(j.message||'固件写入成功，设备即将重启');$('otaStatus').textContent='等待设备重启…';setTimeout(()=>location.reload(),12000);}else toast('升级失败：'+(j.message||x.status));refreshOtaStatus();};
+  x.onerror=()=>toast('上传失败：请检查设备连接'); x.send(file); otaPollTimer=setInterval(refreshOtaStatus,700);
+};
+$('otaDownload').onclick=async()=>{
+  const url=$('otaUrl').value.trim(); if(!url.startsWith('http://')){toast('请输入 http:// 固件地址');return;} if(!await otaEnsureLogin())return;
+  const headers=otaHeaders(); headers['Content-Type']='application/json';
+  try{const r=await fetch(apiBase+'/api/ota/url',{method:'POST',headers,body:JSON.stringify({url})});const j=await r.json();if(!r.ok||j.ok===false)throw Error(j.message||r.status);toast(j.message||'已开始下载');otaPollTimer=setInterval(refreshOtaStatus,700);}catch(e){toast('下载失败：'+e.message);}
+};
+$('otaRollback').onclick=async()=>{if(!confirm('确定回滚到上一版本并重启？'))return;const j=await api('/api/ota/rollback',{});if(j)toast(j.message||'正在回滚');};
 function setConn(online){
   $('connBadge').classList.toggle('off',!online);
   $('connLabel').textContent = online?'在线':'离线';
@@ -1079,6 +1116,7 @@ const STATE_NAMES=['未知','启动中','配网中','空闲','连接中','聆听
 async function poll(){
   const s = await api('/api/status'); if(!s) return;
   setConn(true);
+  if(!window.__otaStatusLoaded){window.__otaStatusLoaded=true;refreshOtaStatus();}
   if(!wwLoaded) loadWakeWord();
   if(!miscLoaded){ miscLoaded=true; loadDisplay(); loadMqtt(); loadTime(); }
   // 追踪/时间/MQTT 状态每 5 次轮询刷新一次（约 10 秒），避免频繁请求

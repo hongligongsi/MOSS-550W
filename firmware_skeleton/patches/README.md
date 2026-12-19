@@ -11,6 +11,29 @@
 | `time-sync.patch` | 统一 UTC + POSIX TZ 时区模型（SNTP 校时） | `main/ota.cc` 1 个文件（`server_time` 不再手工叠加 `timezone_offset`，由 `TimeSync` 设置的 TZ 负责本地显示） | 与板型 `time_sync.cc` 配合；不应用则该补丁仅在联网小智云端时出现双重时区偏移 |
 | `wifi-ap-ssid.patch` | 自定义配网热点名称 | `main/boards/common/wifi_board.{h,cc}` 共 2 个文件（新增 `GetSsidPrefix()` 虚函数，默认仍为 `Xiaozhi`） | 与板型 `Esp550wBoard::GetSsidPrefix()` 配合（返回 `MOSS-550W`，热点显示 `MOSS-550W-XXXX`） |
 
+## 镜像工程名钩子（release_build.ps1 自动写入）
+
+本地 OTA 校验要求镜像 `esp_app_desc.project_name == "MOSS-550W"`（`mcp_tools/mcp_local_ota.cc`），
+但编译工程是 `project(xiaozhi)`，且 IDF 在 `project()` 宏内部就把 PROJECT_NAME 定稿——
+根 `CMakeLists.txt` 在 `project()` 之后再 set 已来不及，产物名也会跟着改、波及脚本与文档。
+
+解决方案：`release_build.ps1` 在编译前确保编译树存在 `main/project_include.cmake`，内容一行：
+
+```cmake
+idf_build_set_property(PROJECT_NAME "MOSS-550W")
+```
+
+组件级 `project_include.cmake` 在各组件读取 PROJECT_NAME 构建属性之前执行
+（`tools/cmake/build.cmake` 的 `__build_process_project_includes()` 先于 `add_subdirectory(${IDF_PATH})`），
+esp_app_format 组件随后把该属性写入镜像描述符。该文件属于编译树（不入库），脚本每次构建幂等写入；
+换机器或 `fullclean` 后首次构建会自动重建。
+
+镜像版本号走另一条路：脚本把 `CONFIG_APP_PROJECT_VER_FROM_CONFIG=y` 与
+`CONFIG_APP_PROJECT_VER="<FwVersion>"` 写入 `sdkconfig`（esp_app_format 的 Kconfig 官方覆写入口），
+使每次发布的镜像版本随 `-FwVersion` 递增，满足 OTA「必须比当前新」的校验。
+
+编译成功后脚本还会读取 `xiaozhi.bin` 的应用描述符，确认工程名与版本确实生效；随后把已验证镜像放入本机忽略跟踪的 `ota_host/`，并刷新跟踪中的 `update.json`（文件名、版本、SHA256、MD5 与大小）。因此从托管页推送时会选到刚构建且符合设备校验的新镜像。
+
 ## 应用方法
 
 在 `xiaozhi-esp32/` 工程根目录（补丁路径以 `main/` 为前缀）：

@@ -5,10 +5,12 @@
 #   .\release_build.ps1
 #   .\release_build.ps1 -SkipBuild          # 复用已有 build 产物，只打包
 #   .\release_build.ps1 -Version v3.1       # 自定义版本号
+#   .\release_build.ps1 -FwVersion 3.2.0    # 自定义镜像固件版本（OTA 判新旧依据）
 #
 # 流程：
 #   1. 加载 IDF v6.1.1 环境（D:\Espressif\idf_shell.ps1）
 #   2. 把 firmware_skeleton 权威源码同步到编译工程（避免改了骨架却编译旧代码）
+#   2b. 写入镜像工程名钩子与版本号（esp_app_desc = MOSS-550W / $FwVersion）
 #   3. 重新生成后台内嵌页 admin_page.cc（HTML 是源文件，.cc 是生成物）
 #   4. idf.py build
 #   5. 收集 5 个烧录产物 + SHA256 + manifest.json + 文档 + 烧录命令
@@ -20,6 +22,7 @@
 [CmdletBinding()]
 param(
     [string]$Version = 'v3.0-moss',   # 发布版本号，进入包名
+    [string]$FwVersion = '3.1.0',     # 镜像固件版本（点分数字），写入 esp_app_desc；OTA 依此判新旧
     [switch]$SkipBuild                # 跳过编译，直接打包现有产物
 )
 
@@ -52,6 +55,36 @@ $BoardDst = Join-Path $ProjectDir 'main\boards\esp-550w'
 & robocopy $AuthSrc $BoardDst /E /NFL /NDL /NJH /NJS /NP /NC /NS | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "源码同步失败，robocopy 退出码 $LASTEXITCODE" }
 
+# ---------------- 2b. 镜像标识：工程名 + 版本号（本地 OTA 前置） ----------------
+# 设备端 OTA 校验要求镜像 esp_app_desc.project_name == "MOSS-550W"（mcp_local_ota.cc）。
+# IDF 在 project() 宏内部就把 PROJECT_NAME 定稿，根 CMakeLists 在 project() 之后再
+# set 已来不及；组件级 project_include.cmake 钩子在各组件读取该属性之前执行
+# （build.cmake: __build_process_project_includes 先于 add_subdirectory($IDF_PATH)），
+# 是唯一不改上游 CMakeLists 的覆写点。产物名仍是 xiaozhi.bin，脚本与文档不受影响。
+if ($FwVersion -notmatch '^\d+(\.\d+){1,3}$') {
+    throw "FwVersion 必须为点分数字（如 3.1.0），OTA 版本比较只认数字段：$FwVersion"
+}
+$utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
+$HookFile = Join-Path $ProjectDir 'main\project_include.cmake'
+$HookLine = 'idf_build_set_property(PROJECT_NAME "MOSS-550W")'
+if (-not (Test-Path $HookFile) -or ((Get-Content $HookFile -Raw).Trim()) -ne $HookLine) {
+    Write-Host '  写入镜像工程名钩子 main/project_include.cmake' -ForegroundColor DarkGray
+    [System.IO.File]::WriteAllText($HookFile, $HookLine + "`n", $utf8NoBom)
+}
+# 版本号：启用 CONFIG_APP_PROJECT_VER_FROM_CONFIG 后，esp_app_format 组件会用
+# CONFIG_APP_PROJECT_VER 覆盖 PROJECT_VER（esp_app_format/CMakeLists.txt 22-26 行），
+# 使镜像版本随 $FwVersion 递增，OTA「必须比当前新」的校验才能通过。
+$SdkPath = Join-Path $ProjectDir 'sdkconfig'
+$SdkLines = [System.IO.File]::ReadAllLines($SdkPath)
+$SdkLines = @($SdkLines | Where-Object {
+    $_ -notmatch '^#?\s*CONFIG_APP_PROJECT_VER(_FROM_CONFIG)?[= ]'
+}) + @(
+    'CONFIG_APP_PROJECT_VER_FROM_CONFIG=y',
+    "CONFIG_APP_PROJECT_VER=`"$FwVersion`""
+)
+[System.IO.File]::WriteAllLines($SdkPath, $SdkLines, $utf8NoBom)
+Write-Host "  镜像版本写入 sdkconfig：CONFIG_APP_PROJECT_VER=`"$FwVersion`"" -ForegroundColor DarkGray
+
 # ---------------- 3. 重新生成后台内嵌页 ----------------
 Write-Host '[3/6] 重新生成后台内嵌页…' -ForegroundColor Cyan
 Push-Location $BoardDst
@@ -69,6 +102,38 @@ if ($SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "编译失败，退出码 $LASTEXITCODE" }
     Pop-Location
 }
+
+# 发布构建同时刷新本地托管页的当前固件清单，避免页面仍推送仓库内的旧版镜像。
+$OtaHostDir = Join-Path $RepoRoot 'ota_host'
+$BuiltApp = Join-Path $BuildDir 'xiaozhi.bin'
+if (-not (Test-Path $BuiltApp)) { throw "缺少应用固件：$BuiltApp" }
+$image = [System.IO.File]::ReadAllBytes($BuiltApp)
+$descOffset = 32
+if ($image.Length -lt ($descOffset + 80) -or $image[0] -ne 0xE9 -or
+    [BitConverter]::ToUInt32($image, $descOffset) -ne 0xABCD5432) {
+    throw 'xiaozhi.bin 不是有效的 ESP 应用镜像'
+}
+$imageVersion = [System.Text.Encoding]::ASCII.GetString($image, $descOffset + 16, 32).Trim([char[]]@(0))
+$imageProject = [System.Text.Encoding]::ASCII.GetString($image, $descOffset + 48, 32).Trim([char[]]@(0))
+if ($imageProject -ne 'MOSS-550W' -or $imageVersion -ne $FwVersion) {
+    throw "OTA 镜像标识不匹配：project='$imageProject' version='$imageVersion'，期望 MOSS-550W / $FwVersion"
+}
+$hostBinName = "MOSS-550W-$FwVersion.bin"
+$hostBin = Join-Path $OtaHostDir $hostBinName
+Copy-Item -LiteralPath $BuiltApp -Destination $hostBin -Force
+$hostMeta = [ordered]@{
+    firmware = @([ordered]@{
+        name = 'MOSS 550W'; version = $FwVersion; url = "/$hostBinName"
+        md5 = (Get-FileHash -LiteralPath $hostBin -Algorithm MD5).Hash.ToLowerInvariant()
+        sha256 = (Get-FileHash -LiteralPath $hostBin -Algorithm SHA256).Hash.ToLowerInvariant()
+        size = (Get-Item -LiteralPath $hostBin).Length; board = 'esp-550w'; type = 'app'
+        description = 'MOSS 550W 本地 OTA 固件'
+    })
+    server = 'local'; timestamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+}
+[System.IO.File]::WriteAllText((Join-Path $OtaHostDir 'update.json'),
+    ($hostMeta | ConvertTo-Json -Depth 5), $utf8NoBom)
+Write-Host "  OTA 镜像已验证：App `"$imageProject`" version: $imageVersion；托管清单已更新" -ForegroundColor Green
 
 # ---------------- 5. 收集产物并写 manifest ----------------
 Write-Host '[5/6] 收集产物、计算 SHA256…' -ForegroundColor Cyan

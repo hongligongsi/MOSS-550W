@@ -26,18 +26,29 @@
 
 <div id="list"></div>
 <div class="card">
+  <h2 style="margin:0 0 12px;color:var(--blue);font-size:17px">推送到设备</h2>
+  <div class="row"><input id="device" placeholder="设备 IP:端口，例如 192.168.1.10:80" style="flex:1;min-width:210px;padding:10px;background:#080e17;color:var(--ink);border:1px solid rgba(0,200,255,.25);border-radius:6px"><button class="btn" id="connect">连接设备</button></div>
+  <div class="v" id="deviceInfo">尚未连接</div>
+  <div class="row" style="margin-top:12px"><button class="btn" id="push">推送此页最新固件</button><label><input type="checkbox" id="force"> 允许同版或降级</label></div>
+  <div class="bar" style="height:7px;background:#080e17;border:1px solid rgba(0,200,255,.2);border-radius:6px;overflow:hidden"><i id="progress" style="display:block;width:0;height:100%;background:linear-gradient(90deg,var(--blue),var(--green));transition:width .2s"></i></div>
+  <div class="v" id="pushStatus">等待操作</div>
+</div>
+<div class="card">
   <div class="k">版本清单 (JSON)</div>
   <div class="v"><code>/update.json</code>　|　完整 URL：<code id="meta_url">—</code></div>
 </div>
 
 <div class="meta">
+  <div>启动托管页：在 <code>ota_host/</code> 目录运行 <code>python -m http.server 8080</code></div>
   <div>小智 OTA 接口参考：<code>POST https://api.tenclass.net/xiaozhi/ota/</code>，本地 HTTP OTA 需自行改固件拉取 URL</div>
   <div>ESP32 HTTP OTA 示例：<code>ESPhttpUpdate.update("http://你的IP:8080/ESP_550W_xiaozhiAI_bin_V2.1_OTA.bin")</code></div>
   <div>或 WebUpdate 访问设备端 <code>/upload</code> 路由（固件内嵌官方 OTA 页面）</div>
 </div>
 
 <script>
+let manifest=null;
 fetch('update.json').then(r=>r.json()).then(d=>{
+  manifest=d;
   const list=document.getElementById('list');
   const h=location.hostname; document.getElementById('host').textContent=h;
   document.getElementById('meta_url').textContent='http://'+h+':8080/update.json';
@@ -54,6 +65,30 @@ fetch('update.json').then(r=>r.json()).then(d=>{
       </div>`);
   });
 }).catch(e=>document.getElementById('list').innerHTML='<div class="card" style="color:#ff7777">加载失败：'+e.message+'</div>');
+const $=id=>document.getElementById(id);
+let deviceBase='';
+function deviceUrl(path){return deviceBase+path;}
+$('connect').onclick=async()=>{
+  const host=$('device').value.trim().replace(/^https?:\/\//,'').replace(/\/+$/,''); if(!host){$('pushStatus').textContent='请输入设备地址';return;}
+  deviceBase='http://'+host;
+  try{const r=await fetch(deviceUrl('/Now'));const d=await r.json();if(!r.ok)throw Error('HTTP '+r.status);$('deviceInfo').textContent=`${d.project_name||'MOSS'} · v${d.version||'?'} · ${d.ota_slot||'分区未知'}`;$('pushStatus').textContent='设备已连接';}
+  catch(e){deviceBase='';$('deviceInfo').textContent='连接失败';$('pushStatus').textContent='连接失败：'+e.message;}
+};
+$('push').onclick=async()=>{
+  if(!deviceBase){$('pushStatus').textContent='请先连接设备';return;}
+  if(!manifest||!manifest.firmware?.length){$('pushStatus').textContent='固件清单不可用';return;}
+  const fw=manifest.firmware[0];$('push').disabled=true;$('progress').style.width='0%';$('pushStatus').textContent='下载固件并计算 SHA256…';
+  try{
+    const res=await fetch(fw.url);if(!res.ok)throw Error('下载失败 HTTP '+res.status);const blob=await res.blob();
+    const digest=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());const sha=[...new Uint8Array(digest)].map(v=>v.toString(16).padStart(2,'0')).join('');
+    const x=new XMLHttpRequest();x.open('POST',deviceUrl('/upload'));x.setRequestHeader('Content-Type','application/octet-stream');x.setRequestHeader('X-Firmware-SHA256',sha);if($('force').checked)x.setRequestHeader('X-OTA-Force','1');
+    const statusPoll=setInterval(async()=>{try{const s=await fetch(deviceUrl('/status')).then(r=>r.json());if(s.ota_active){const p=s.ota_percent||0;$('progress').style.width=p+'%';$('pushStatus').textContent=`设备正在写入 ${p}% (${Math.round((s.ota_written||0)/1024)} / ${Math.round((s.ota_total||0)/1024)} KB)`;}}catch{}},500);
+    x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);$('progress').style.width=p+'%';$('pushStatus').textContent=`正在上传 ${p}%`;}};
+    x.onload=()=>{clearInterval(statusPoll);try{const d=JSON.parse(x.responseText);if(x.status===200){$('pushStatus').textContent=(d.message||'升级成功')+'，设备即将重启';pollReboot();}else $('pushStatus').textContent=`升级失败 (${x.status})：${d.message||x.responseText}`;}catch{$('pushStatus').textContent='设备响应无法解析';}$('push').disabled=false;};
+    x.onerror=()=>{clearInterval(statusPoll);$('pushStatus').textContent='推送失败：跨域预检或设备连接失败';$('push').disabled=false;};x.send(blob);
+  }catch(e){$('pushStatus').textContent='推送失败：'+e.message;$('push').disabled=false;}
+};
+function pollReboot(){const old=deviceBase;let n=0;const timer=setInterval(async()=>{n++;try{await fetch(old+'/Now');}catch{$('pushStatus').textContent='设备已重启或正在重新连接';clearInterval(timer);setTimeout(()=>$('connect').click(),2500);}if(n>40)clearInterval(timer);},1500);}
 </script>
 </body>
 </html>

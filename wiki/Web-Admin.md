@@ -46,6 +46,12 @@ Windows、macOS、Linux 和手机浏览器通常都可以访问。
 
 ## 4. 页面功能
 
+### 固件升级
+
+「系统维护」视图提供「固件升级」卡片：可选择 `.bin` 文件直接上传，或填写局域网 `http://` 地址由设备下载；支持强制同版本/降级、实时进度与待确认固件回滚。上传使用 `X-Auth-Token`、`X-Requested-With: MOSS-Admin`，写操作仍受仅局域网与只读设置约束。升级成功后设备自动重启。详细请求格式见 [REST API](REST-API#手动-ota-升级)。
+
+同一固件也可由 `ota_host/index.html` 推送：在 `ota_host/` 目录运行 `python -m http.server 8080`，访问托管页，输入设备 IP 并连接。托管页会下载 `update.json` 指定固件、计算 SHA256，再跨域上传到设备本地 `/upload`；设备需先通过 `self.LocalOTA.start` 开启本地 OTA 服务。
+
 ### 设备状态
 
 - 设备状态；

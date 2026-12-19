@@ -18,6 +18,9 @@ public:
     // 尝试获取独占动作；失败（已被其他动作持有）返回 false
     bool Acquire(const std::string& owner);
 
+    // 严格独占：即使同名 owner 已持有也失败，供多个 OTA 入口防止并发和误释放。
+    bool AcquireExclusive(const std::string& owner);
+
     // 释放（仅持有者可释放）
     void Release(const std::string& owner);
 

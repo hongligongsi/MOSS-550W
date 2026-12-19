@@ -18,6 +18,7 @@
 # ============================================================================
 
 import argparse
+import hashlib
 import json
 import os
 import socket
@@ -164,18 +165,26 @@ def check_ota_running(url: str) -> Tuple[bool, bool]:
     return False, False
 
 
-def upload_firmware(url: str, bin_path: str, progress_cb=None) -> Tuple[bool, str]:
+def upload_firmware(url: str, bin_path: str, progress_cb=None,
+                    force: bool = False) -> Tuple[bool, str]:
     """
     POST bin 到 ESP32 /upload 路由。
     url: http://<ip>:<port>
     bin_path: 本地固件 .bin 路径
     progress_cb(cur, total, pct): 可选进度回调
+    force: True 时带 X-OTA-Force: 1，允许同版本/降级刷写
     返回 (成功, 消息)
     """
     if not os.path.isfile(bin_path):
         return False, f"文件不存在: {bin_path}"
 
     size = os.path.getsize(bin_path)
+    # 整包 SHA256（流式计算），设备端用请求头 X-Firmware-SHA256 做写入后校验
+    sha = hashlib.sha256()
+    with open(bin_path, "rb") as hf:
+        for block in iter(lambda: hf.read(65536), b""):
+            sha.update(block)
+    sha256_hex = sha.hexdigest()
     def reporthook(bytes_sent):
         if progress_cb:
             pct = int(bytes_sent * 100.0 / size) if size > 0 else 0
@@ -206,7 +215,10 @@ def upload_firmware(url: str, bin_path: str, progress_cb=None) -> Tuple[bool, st
                 "Content-Type": "application/octet-stream",
                 "User-Agent": "MossOtaHelper/1.0",
                 "X-Firmware-Size": str(size),
+                "X-Firmware-SHA256": sha256_hex,
             }
+            if force:
+                headers["X-OTA-Force"] = "1"
             r = requests.post(url, data=pf, headers=headers, timeout=UPLOAD_TIMEOUT,
                               allow_redirects=False)
             # 注：requests 发 data=file_obj 时会自动用 transfer-encoding: chunked，
@@ -243,6 +255,8 @@ def cli():
     sp_upload = sub.add_parser("upload", help="上传固件到设备")
     sp_upload.add_argument("url", help="http://<ip>:<port> 或 <ip>")
     sp_upload.add_argument("bin", help="本地固件 .bin 路径")
+    sp_upload.add_argument("--force", action="store_true",
+                           help="带 X-OTA-Force: 1，允许同版本/降级刷写")
 
     args = p.parse_args()
 
@@ -285,7 +299,7 @@ def cli():
             sys.stdout.write(f"\r  进度: {cur}/{total} bytes ({pct}%)    ")
             sys.stdout.flush()
         print(f"上传 {args.bin} → {url}/upload")
-        ok, msg = upload_firmware(url, args.bin, progress_cb=on_prog)
+        ok, msg = upload_firmware(url, args.bin, progress_cb=on_prog, force=args.force)
         print()
         if ok:
             print(f"✅ {msg}")
@@ -400,6 +414,11 @@ def gui():
         if p: file_var.set(p)
     ttk.Button(bot, text="选择…", command=pick_bin).grid(row=0, column=2, padx=4)
 
+    # 强制刷写：同版本/降级时设备会拒绝，勾选后发 X-OTA-Force: 1
+    force_var = tk.BooleanVar(value=False)
+    ttk.Checkbutton(bot, text="允许同版本/降级（X-OTA-Force）", variable=force_var)\
+        .grid(row=1, column=0, columnspan=3, sticky="w")
+
     def do_upload():
         sel = list_devices.selection()
         if not sel:
@@ -428,7 +447,7 @@ def gui():
                 root.after(0, lambda: progress.configure(value=pct))
                 if pct % 10 == 0 or pct == 100:
                     root.after(0, lambda: log(f"  {cur}/{total} bytes ({pct}%)"))
-            ok, msg = upload_firmware(url, fpath, progress_cb=cb)
+            ok, msg = upload_firmware(url, fpath, progress_cb=cb, force=force_var.get())
             root.after(0, lambda: on_upload_done(ok, msg))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -443,10 +462,10 @@ def gui():
             messagebox.showerror("失败", msg)
 
     upload_btn = ttk.Button(bot, text="⬆ 上传到选中设备", command=do_upload)
-    upload_btn.grid(row=1, column=0, columnspan=3, pady=(8, 4), sticky="ew")
+    upload_btn.grid(row=2, column=0, columnspan=3, pady=(8, 4), sticky="ew")
 
     progress = ttk.Progressbar(bot, mode="determinate", maximum=100)
-    progress.grid(row=2, column=0, columnspan=3, sticky="ew", pady=4)
+    progress.grid(row=3, column=0, columnspan=3, sticky="ew", pady=4)
 
     # ---- 状态栏 + 日志 ----
     status_var = tk.StringVar(value="就绪")

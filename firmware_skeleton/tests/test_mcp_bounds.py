@@ -81,6 +81,19 @@ def main() -> int:
         ("OTA_CHANNEL_NAME", "自定义 OTA 通道标识"),
     ]:
         check(needle in ota, f"mcp_local_ota.cc 缺少 {desc} ({needle})")
+    for needle in ("LocalOtaSessionBegin", "LocalOtaSessionWrite", "LocalOtaSessionFinish",
+                   'HTTP_OPTIONS, HandleOtaOptions', '"/*"'):
+        check(needle in ota, f"mcp_local_ota.cc 缺少共享会话/CORS 能力 ({needle})")
+
+    admin = read(BOARD / "admin_server.cc")
+    for endpoint in ("/api/ota/upload", "/api/ota/url", "/api/ota/status"):
+        check(endpoint in admin, f"admin_server.cc 缺少 {endpoint}")
+    page = read(BOARD / "admin_page.html")
+    check('id="otaCard"' in page and "固件升级" in page,
+          "admin_page.html 缺少固件升级卡")
+    hosted = read(ROOT.parent / "ota_host" / "index.html")
+    for needle in ("推送到设备", "crypto.subtle.digest", "X-Firmware-SHA256", "'/upload'"):
+        check(needle in hosted, f"ota_host/index.html 缺少推送能力 ({needle})")
 
     if failures:
         print("[FAIL] MCP/OTA 静态检查：")

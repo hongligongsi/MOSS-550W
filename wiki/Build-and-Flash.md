@@ -151,6 +151,8 @@ idf.py -p /dev/ttyUSB0 flash monitor
 
 ## 7. OTA 注意事项
 
+发布构建默认版本为 `3.1.0`，可用 `-FwVersion '3.1.1'` 指定新的点分数字版本。脚本会在编译前确保 `xiaozhi-esp32/main/project_include.cmake` 将镜像工程名设为 `MOSS-550W`，并把版本写入 `sdkconfig` 的 `CONFIG_APP_PROJECT_VER`。构建日志应出现 `App "MOSS-550W" version: <版本>`；若工程名仍显示 `xiaozhi`，不要用该镜像进行 OTA。
+
 `config.json` 中的 `type` 是 OTA 板型标识：
 
 ```json

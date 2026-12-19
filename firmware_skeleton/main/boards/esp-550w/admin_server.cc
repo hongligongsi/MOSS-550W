@@ -25,6 +25,8 @@
 #include "moss_oled_display.h"
 #include "net_config_logic.h"
 #include "mcp_tools/mcp_skyeye.h"
+#include "mcp_tools/mcp_local_ota.h"
+#include "ota_logic.h"
 #include "mcp_log.h"
 #include "skyeye_stream.h"
 
@@ -39,6 +41,9 @@
 #include <esp_idf_version.h>      // ESP-IDF 版本字符串
 #include <esp_heap_caps.h>        // 内部 / PSRAM 堆剩余量
 #include <esp_wifi.h>             // WiFi RSSI 信号强度
+#include <esp_http_client.h>
+#include <esp_ota_ops.h>
+#include <esp_app_format.h>
 #include <nvs.h>                  // 恢复出厂：按白名单擦除配置命名空间
 #include <freertos/FreeRTOS.h>    // xTaskGetTickCount：运行时间 uptime
 // ESP-IDF v6 已移除独立 mdns 组件（仅剩 lwIP 内置 mdns，API 不兼容）。
@@ -54,6 +59,12 @@
 #include <cstdio>       // snprintf
 #include <inttypes.h>   // PRIu32 等可移植整数格式宏
 #include <string>
+#include <atomic>
+#include <algorithm>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <vector>
 
 #define TAG "AdminServer"
 
@@ -91,9 +102,13 @@ esp_err_t SendError(httpd_req_t* req, const char* message) {
 // ---- 工具：读取 POST body 并解析为 JSON（上限 1KB，避免堆压力）----
 cJSON* ReadJsonBody(httpd_req_t* req) {
     char buf[1024];
-    int received = httpd_req_recv(req, buf, sizeof(buf) - 1);
-    if (received <= 0) {
-        return nullptr;
+    if (req->content_len <= 0 || req->content_len >= static_cast<int>(sizeof(buf))) return nullptr;
+    int received = 0;
+    while (received < req->content_len) {
+        int n = httpd_req_recv(req, buf + received, req->content_len - received);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) return nullptr;
+        received += n;
     }
     buf[received] = '\0';
     return cJSON_Parse(buf);
@@ -224,6 +239,198 @@ bool RequireAuth(httpd_req_t* req, bool write_op) {
         }
     }
     return true;
+}
+
+std::atomic<bool> g_ota_url_active{false};
+std::string g_ota_url_error;
+std::mutex g_ota_url_mutex;
+
+bool ReadRequestExact(httpd_req_t* req, uint8_t* out, size_t size) {
+    size_t offset = 0;
+    while (offset < size) {
+        int n = httpd_req_recv(req, reinterpret_cast<char*>(out + offset), static_cast<int>(size - offset));
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) return false;
+        offset += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+int ReadClientExact(esp_http_client_handle_t client, uint8_t* out, size_t size) {
+    size_t offset = 0;
+    while (offset < size) {
+        int n = esp_http_client_read(client, reinterpret_cast<char*>(out + offset), static_cast<int>(size - offset));
+        if (n <= 0) return static_cast<int>(offset);
+        offset += static_cast<size_t>(n);
+    }
+    return static_cast<int>(offset);
+}
+
+bool AcquireOtaAction(bool& release_after) {
+    release_after = false;
+    auto& guard = ActionGuard::GetInstance();
+    const std::string owner = guard.Owner();
+    // LocalOTA.start already holds this owner for the server lifetime. Reuse that
+    // reservation without releasing it when this individual HTTP request ends.
+    if (owner == "local_ota") return true;
+    if (!owner.empty()) return false;
+    release_after = guard.AcquireExclusive("local_ota");
+    return release_after;
+}
+
+void ReleaseOtaAction(bool release_after) {
+    if (release_after) ActionGuard::GetInstance().Release("local_ota");
+}
+
+bool OtaForce(httpd_req_t* req) {
+    char value[8]{};
+    return httpd_req_get_hdr_value_str(req, "X-OTA-Force", value, sizeof(value)) == ESP_OK &&
+           std::strcmp(value, "1") == 0;
+}
+
+bool OtaShaHeader(httpd_req_t* req, std::string& sha) {
+    size_t n = httpd_req_get_hdr_value_len(req, "X-Firmware-SHA256");
+    if (!n) return true;
+    if (n > 64) return false;
+    char value[65]{};
+    if (httpd_req_get_hdr_value_str(req, "X-Firmware-SHA256", value, sizeof(value)) != ESP_OK) return false;
+    sha.assign(value);
+    return true;
+}
+
+void ScheduleRestart() {
+    Application::GetInstance().Schedule([](){ vTaskDelay(pdMS_TO_TICKS(800)); esp_restart(); });
+}
+
+esp_err_t HandleOtaUpload(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    if (req->content_len < static_cast<int>(ota_logic::kMinImageSize))
+        return SendStatusError(req, "400 Bad Request", "固件文件过小或缺少长度");
+    bool release_guard = false;
+    if (!AcquireOtaAction(release_guard)) {
+        const std::string message = "设备正忙：" + ActionGuard::GetInstance().Owner();
+        return SendStatusError(req, "409 Conflict", message.c_str());
+    }
+    bool session_started = false;
+    auto fail = [&](int status, const std::string& message) {
+        if (session_started) LocalOtaSessionAbort();
+        LocalOtaSessionSetError(message);
+        ReleaseOtaAction(release_guard);
+        char code[40]; snprintf(code, sizeof(code), "%d %s", status,
+            status == 409 ? "Conflict" : status == 413 ? "Payload Too Large" :
+            status == 500 ? "Internal Server Error" : status == 503 ? "Service Unavailable" : "Bad Request");
+        AdminAuth::GetInstance().Log(GetPeerIp(req), "ota_upload", message, false);
+        return SendStatusError(req, code, message.c_str());
+    };
+    std::string sha;
+    if (!OtaShaHeader(req, sha)) return fail(400, "SHA256 格式无效");
+    std::vector<uint8_t> head(ota_logic::kMinImageSize);
+    if (!ReadRequestExact(req, head.data(), head.size()))
+        return fail(400, "读取固件头失败");
+    int status = 400; std::string err;
+    if (!LocalOtaSessionBegin(req->content_len, head.data(), head.size(), OtaForce(req), sha, status, err)) return fail(status, err);
+    session_started = true;
+    if (!LocalOtaSessionWrite(head.data(), head.size())) return fail(500, LocalOtaSessionError());
+    size_t remaining = static_cast<size_t>(req->content_len) - head.size();
+    std::vector<uint8_t> buf(4096);
+    while (remaining) {
+        int want = static_cast<int>(std::min(buf.size(), remaining));
+        int got = httpd_req_recv(req, reinterpret_cast<char*>(buf.data()), want);
+        if (got == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (got <= 0 || !LocalOtaSessionWrite(buf.data(), static_cast<size_t>(got))) return fail(500, "固件接收或写入失败");
+        remaining -= static_cast<size_t>(got);
+    }
+    LocalOtaResult result;
+    if (!LocalOtaSessionFinish(status, err, result)) return fail(status, err);
+    ReleaseOtaAction(release_guard);
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "ota_upload", "firmware " + result.version + " -> " + result.slot, true);
+    cJSON* root = MakeOk("固件写入成功，设备即将重启");
+    cJSON_AddStringToObject(root, "version", result.version.c_str());
+    cJSON_AddStringToObject(root, "slot", result.slot.c_str());
+    esp_err_t rc = SendJson(req, root); ScheduleRestart(); return rc;
+}
+
+struct OtaUrlArgs { std::string url, sha; bool force; bool release_guard; };
+void OtaUrlTask(void* opaque) {
+    std::unique_ptr<OtaUrlArgs> args(static_cast<OtaUrlArgs*>(opaque));
+    bool session_started = false;
+    auto done = [&](const std::string& error) {
+        { std::lock_guard<std::mutex> lock(g_ota_url_mutex); g_ota_url_error = error; }
+        if (session_started) LocalOtaSessionAbort();
+        LocalOtaSessionSetError(error);
+        if (!error.empty()) AdminAuth::GetInstance().Log("url", "ota_url", error, false);
+        ReleaseOtaAction(args->release_guard);
+        g_ota_url_active.store(false); args.reset(); vTaskDelete(nullptr);
+    };
+    esp_http_client_config_t cfg{}; cfg.url = args->url.c_str(); cfg.timeout_ms = 20000; cfg.buffer_size = 4096;
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) { done("无法创建 URL 下载连接"); return; }
+    esp_err_t rc = esp_http_client_open(client, 0);
+    int64_t total64 = rc == ESP_OK ? esp_http_client_fetch_headers(client) : -1;
+    if (rc != ESP_OK || total64 <= 0 || total64 > 0x7fffffff) { esp_http_client_close(client); esp_http_client_cleanup(client); done("固件 URL 无法读取或缺少 Content-Length"); return; }
+    std::vector<uint8_t> head(ota_logic::kMinImageSize);
+    int got = ReadClientExact(client, head.data(), head.size());
+    int status = 400; std::string err;
+    if (got != static_cast<int>(head.size()) || esp_http_client_get_status_code(client) != 200 ||
+        !LocalOtaSessionBegin(static_cast<size_t>(total64), head.data(), head.size(), args->force, args->sha, status, err)) {
+        esp_http_client_close(client); esp_http_client_cleanup(client); done(err.empty() ? "固件下载头无效" : err); return;
+    }
+    session_started = true;
+    if (!LocalOtaSessionWrite(head.data(), head.size())) { esp_http_client_close(client); esp_http_client_cleanup(client); done("固件头写入失败"); return; }
+    int64_t left = total64 - got; std::vector<uint8_t> buf(4096);
+    while (left > 0) { int n = esp_http_client_read(client, reinterpret_cast<char*>(buf.data()), static_cast<int>(std::min<int64_t>(buf.size(), left))); if (n <= 0 || !LocalOtaSessionWrite(buf.data(), static_cast<size_t>(n))) { esp_http_client_close(client); esp_http_client_cleanup(client); done("固件下载中断或写入失败"); return; } left -= n; }
+    esp_http_client_close(client); esp_http_client_cleanup(client);
+    LocalOtaResult result;
+    if (!LocalOtaSessionFinish(status, err, result)) { done(err); return; }
+    AdminAuth::GetInstance().Log("url", "ota_url", "firmware " + result.version + " -> " + result.slot, true);
+    { std::lock_guard<std::mutex> lock(g_ota_url_mutex); g_ota_url_error.clear(); }
+    ReleaseOtaAction(args->release_guard); g_ota_url_active.store(false);
+    ScheduleRestart(); args.reset(); vTaskDelete(nullptr);
+}
+
+esp_err_t HandleOtaUrl(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    cJSON* body = ReadJsonBody(req); if (!body) return SendStatusError(req, "400 Bad Request", "JSON 请求体无效");
+    std::string url = GetJsonString(body, "url");
+    const bool force = OtaForce(req) || GetJsonInt(body, "force", 0) != 0;
+    cJSON_Delete(body);
+    if (url.rfind("http://", 0) != 0 || url.size() > 255) return SendStatusError(req, "400 Bad Request", "仅支持有效的 http:// 固件地址");
+    bool expected = false;
+    if (!g_ota_url_active.compare_exchange_strong(expected, true)) return SendStatusError(req, "409 Conflict", "URL 升级正在进行");
+    bool release_guard = false;
+    if (!AcquireOtaAction(release_guard)) { g_ota_url_active.store(false); return SendStatusError(req, "409 Conflict", "设备正忙"); }
+    auto* args = new (std::nothrow) OtaUrlArgs{url, "", force, release_guard};
+    if (!args || !OtaShaHeader(req, args->sha)) { delete args; ReleaseOtaAction(release_guard); g_ota_url_active.store(false); return SendStatusError(req, "400 Bad Request", "SHA256 格式无效"); }
+    if (xTaskCreate(OtaUrlTask, "admin_ota_url", 8192, args, 5, nullptr) != pdPASS) { delete args; ReleaseOtaAction(release_guard); g_ota_url_active.store(false); return SendStatusError(req, "503 Service Unavailable", "无法启动固件下载任务"); }
+    return SendJson(req, MakeOk("已开始从 URL 下载并安装固件"));
+}
+
+esp_err_t HandleOtaStatus(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    bool active = false; size_t written = 0, total = 0; LocalOtaSessionProgress(active, written, total);
+    const auto* running = esp_ota_get_running_partition(); const auto* boot = esp_ota_get_boot_partition();
+    cJSON* root = cJSON_CreateObject(); cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "active", active || g_ota_url_active.load()); cJSON_AddNumberToObject(root, "written", written); cJSON_AddNumberToObject(root, "total", total);
+    cJSON_AddNumberToObject(root, "percent", total ? (100 * written / total) : 0);
+    const esp_app_desc_t* app = esp_app_get_description();
+    cJSON_AddStringToObject(root, "current_version", app ? app->version : LocalOtaLastVersion());
+    const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
+    cJSON_AddStringToObject(root, "running_partition", running ? running->label : ""); cJSON_AddStringToObject(root, "target_partition", target ? target->label : (boot ? boot->label : ""));
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    const bool rollback_available = running && esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY;
+    cJSON_AddBoolToObject(root, "rollback_available", rollback_available);
+    std::string error = LocalOtaSessionError(); { std::lock_guard<std::mutex> lock(g_ota_url_mutex); if (!g_ota_url_error.empty()) error = g_ota_url_error; }
+    cJSON_AddStringToObject(root, "last_error", error.c_str()); return SendJson(req, root);
+}
+
+esp_err_t HandleOtaRollback(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    auto* running = esp_ota_get_running_partition(); esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    if (!running || esp_ota_get_state_partition(running, &state) != ESP_OK || state != ESP_OTA_IMG_PENDING_VERIFY)
+        return SendStatusError(req, "409 Conflict", "当前固件没有待确认的回滚状态");
+    AdminAuth::GetInstance().Log(GetPeerIp(req), "ota_rollback", "rollback requested", true);
+    esp_err_t rc = SendJson(req, MakeOk("正在回滚并重启"));
+    Application::GetInstance().Schedule([](){ vTaskDelay(pdMS_TO_TICKS(800)); esp_ota_mark_app_invalid_rollback_and_reboot(); }); return rc;
 }
 
 // ============================================================================
@@ -1487,6 +1694,10 @@ httpd_uri_t kUris[] = {
     { "/api/config/import", HTTP_POST,   HandleConfigImport, nullptr },
     { "/api/camera",       HTTP_GET,     HandleCameraGet,    nullptr },
     { "/api/camera",       HTTP_POST,    HandleCameraPost,   nullptr },
+    { "/api/ota/upload",   HTTP_POST,    HandleOtaUpload,    nullptr },
+    { "/api/ota/url",      HTTP_POST,    HandleOtaUrl,       nullptr },
+    { "/api/ota/status",   HTTP_GET,     HandleOtaStatus,    nullptr },
+    { "/api/ota/rollback", HTTP_POST,    HandleOtaRollback,  nullptr },
 };
 
 }  // namespace

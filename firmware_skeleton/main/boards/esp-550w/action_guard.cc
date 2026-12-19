@@ -19,6 +19,13 @@ bool ActionGuard::Acquire(const std::string& owner) {
     return true;
 }
 
+bool ActionGuard::AcquireExclusive(const std::string& owner) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!owner_.empty()) return false;
+    owner_ = owner;
+    return true;
+}
+
 void ActionGuard::Release(const std::string& owner) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (owner_ == owner) owner_.clear();
