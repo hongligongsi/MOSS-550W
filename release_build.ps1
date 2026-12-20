@@ -192,11 +192,23 @@ foreach ($doc in @('Flash-and-Verify-MOSS.md', 'REST-API.md', 'Release-Notes.md'
 }
 
 # 附带网页烧录器：解压后运行 web_flasher/start_flasher.bat，浏览器直烧，无需装 ESP-IDF。
-# 整个目录复制（含 index.html 与启动脚本），在线拉取的固件来源仍指向本仓库 Release。
+# 关键：先把本次新固件同步进 web_flasher/firmware/，否则发布包内的烧录器会带上旧版本 bin，
+# 用户下载后从烧录器「载入固件」会刷回旧版。prepare_firmware.py 扫描 releases/ 取 manifest
+# 最新的目录（正是刚写好的 $pkgDir），按清单复制 5 个 bin。
 $FlashDir = Join-Path $RepoRoot 'web_flasher'
 if (Test-Path $FlashDir) {
+    # 同名 commit 重复打包时 pkgDir 会残留上次的 web_flasher/，
+    # Copy-Item -Recurse 遇到已存在目标会把源塞进去形成 web_flasher/web_flasher 嵌套，
+    # 且旧固件残留。先删除旧目录再复制，保证包内是全新一份。
+    $DstFlash = Join-Path $pkgDir 'web_flasher'
+    if (Test-Path $DstFlash) { Remove-Item -LiteralPath $DstFlash -Recurse -Force }
+    $PrepScript = Join-Path $FlashDir 'prepare_firmware.py'
+    if (Test-Path $PrepScript) {
+        python $PrepScript
+        if ($LASTEXITCODE -ne 0) { throw "烧录器固件同步失败（prepare_firmware.py 退出码 $LASTEXITCODE）" }
+    }
     Copy-Item -LiteralPath $FlashDir -Destination (Join-Path $pkgDir 'web_flasher') -Recurse -Force
-    Write-Host '  已附带网页烧录器：web_flasher/start_flasher.bat' -ForegroundColor DarkGray
+    Write-Host '  已附带网页烧录器：web_flasher/start_flasher.bat（固件已同步为本次版本）' -ForegroundColor DarkGray
 }
 
 # 直接可复制的 esptool 命令（图形工具按 manifest.json 的地址表填也行）

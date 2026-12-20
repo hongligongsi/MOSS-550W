@@ -497,6 +497,42 @@
   .maint-body > .row{flex:1 1 260px;margin-top:0;min-width:0}
   .maint-body > .hint{flex:2 1 300px;margin-top:0;min-width:0}
 
+  /* ---- 运行日志面板：终端式只读列表 + 控制栏 ----
+     终端区固定深色（即使在日间模式），符合"日志=终端"的心智模型；
+     级别色标沿用项目令牌：E 红 / W 琥珀 / I 青 / D 灰 / V 弱。 */
+  .view-panel[data-view-panel="logs"] .card{grid-column:1/-1}
+  .log-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .log-toolbar .seg{flex:0 1 auto}
+  .log-toolbar .seg button{padding:9px 10px;font-size:.68rem;letter-spacing:.3px}
+  .log-toolbar .spacer{flex:1 1 auto}
+  .log-toolbar button{padding:9px 12px;font-size:.68rem;letter-spacing:.5px}
+  .log-terminal{
+    height:min(52vh,460px);overflow:auto;
+    background:rgba(0,0,0,.55);border:1px solid var(--line);border-radius:2px;
+    padding:10px 12px;font-family:var(--mono);font-size:.72rem;line-height:1.55;
+    -webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent;
+  }
+  .log-terminal::-webkit-scrollbar{width:8px;height:8px}
+  .log-terminal::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:4px}
+  .log-row{display:flex;gap:10px;white-space:pre-wrap;word-break:break-word;padding:1px 0}
+  .log-row .ln{flex:0 0 44px;text-align:right;color:var(--ink-3);user-select:none}
+  .log-row .lv{flex:0 0 14px;font-weight:700;text-align:center}
+  .log-row .tx{flex:1 1 auto;color:var(--ink)}
+  .log-row.lv-E .lv{color:var(--red)}
+  .log-row.lv-E .tx{color:#ff8a8a}
+  .log-row.lv-W .lv{color:var(--amber)}
+  .log-row.lv-W .tx{color:#ffd08a}
+  .log-row.lv-I .lv{color:var(--cyan)}
+  .log-row.lv-D .lv{color:var(--gray)}
+  .log-row.lv-V .lv{color:var(--ink-3)}
+  .log-row.lv-V .tx{color:var(--ink-2)}
+  .log-empty{color:var(--ink-3);font-family:var(--mono);font-size:.72rem;padding:14px 2px}
+  .log-sub{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px;
+    font-family:var(--mono);font-size:.66rem;color:var(--ink-3)}
+  .log-sub .dot-live{width:6px;height:6px;border-radius:50%;background:var(--green);
+    box-shadow:0 0 8px var(--green)}
+  .log-sub .dot-live.off{background:var(--gray);box-shadow:none}
+
   /* 开关 */
   .switch{position:relative;display:inline-block;width:46px;height:28px;flex:none;margin:0}
   .switch input{opacity:0;width:0;height:0;position:absolute}
@@ -614,6 +650,7 @@
       <button type="button" role="tab" data-view="time" aria-selected="false">时间校准</button>
       <button type="button" role="tab" data-view="display" aria-selected="false">OLED 屏幕</button>
       <button type="button" role="tab" data-view="home" aria-selected="false">智能家居</button>
+      <button type="button" role="tab" data-view="logs" aria-selected="false">运行日志</button>
       <button type="button" role="tab" data-view="maintenance" aria-selected="false">系统维护</button>
     </nav>
 
@@ -927,8 +964,54 @@
       <h2 class="section-title"><span class="no">09 /</span><span class="cn">智能家居</span>HOME ASSISTANT</h2>
       <div class="grid"></div>
     </section>
+    <!-- 运行日志：捕获设备 esp_log 串口输出，远程查看配网/IP/初始化等问题。
+         面板直接写在 HTML 中，不依赖后面的"卡片搬迁"脚本。 -->
+    <section class="view-panel inactive" data-view-panel="logs" aria-hidden="true" inert>
+      <h2 class="section-title"><span class="no">10 /</span><span class="cn">运行日志</span>RUNTIME LOG</h2>
+      <div class="grid">
+        <section class="card">
+          <h3><span class="ico">▤</span> 设备运行日志 CONSOLE</h3>
+          <div class="log-toolbar">
+            <div class="seg" id="logLevelSeg" role="group" aria-label="日志级别筛选">
+              <button type="button" data-level="2" aria-pressed="true">信息+</button>
+              <button type="button" data-level="3" aria-pressed="false">警告+</button>
+              <button type="button" data-level="4" aria-pressed="false">仅错误</button>
+              <button type="button" data-level="-1" aria-pressed="false">全部</button>
+            </div>
+            <span class="spacer"></span>
+            <button type="button" id="logPauseBtn" aria-pressed="false">⏸ 暂停</button>
+            <button type="button" id="logClearBtn" class="danger">清空</button>
+          </div>
+          <div class="log-terminal" id="logTerminal" role="log" aria-live="off" aria-label="设备运行日志">
+            <div class="log-empty">等待日志…（切换到本页后自动开始接收）</div>
+          </div>
+          <div class="log-sub">
+            <span class="dot-live off" id="logLiveDot"></span>
+            <span id="logLiveText">未连接</span>
+            <span>·</span>
+            <span id="logCount">缓冲 0 条</span>
+            <span>·</span>
+            <span>每 2 秒增量刷新</span>
+          </div>
+          <div class="hint">仅显示后台启动之后的日志；更早的启动日志请用串口线查看。清空只影响显示缓冲，不影响设备运行。</div>
+        </section>
+        <!-- 审计日志：操作记录 + MCP 工具调用，既有 /api/logs 数据，此前无界面 -->
+        <section class="card">
+          <h3><span class="ico">▥</span> 操作与调用日志 AUDIT</h3>
+          <div class="log-toolbar">
+            <button type="button" id="auditRefreshBtn">↻ 刷新</button>
+            <span class="spacer"></span>
+            <span class="log-sub" style="margin:0">最近 32 条</span>
+          </div>
+          <div class="log-terminal" id="auditTerminal" role="log" aria-label="操作与调用日志">
+            <div class="log-empty">点击刷新读取操作记录…</div>
+          </div>
+          <div class="hint">记录后台配置变更、OTA、重启、恢复出厂等操作，以及 MCP 工具调用摘要（成功/失败、耗时）。</div>
+        </section>
+      </div>
+    </section>
     <section class="view-panel inactive" data-view-panel="maintenance" aria-hidden="true" inert>
-      <h2 class="section-title"><span class="no">10 /</span><span class="cn">系统维护</span>MAINTENANCE</h2>
+      <h2 class="section-title"><span class="no">11 /</span><span class="cn">系统维护</span>MAINTENANCE</h2>
       <div class="grid"></div>
     </section>
     </div>
@@ -960,7 +1043,134 @@ document.querySelector('.section-nav').addEventListener('click',e=>{
     panel.toggleAttribute('inert',inactive);
     panel.setAttribute('aria-hidden',String(inactive));
   });
+  // 日志面板：进入才启动轮询，离开即停止，避免后台无谓请求占用设备资源
+  if(view==='logs') startLogPolling(); else stopLogPolling();
 });
+
+// ===========================================================================
+// 运行日志查看（设备 esp_log 捕获）
+// ---------------------------------------------------------------------------
+// 设计：每 2 秒按 since_seq 增量拉取，只追加新行；级别筛选/清空时重置游标全量重拉。
+// 离开日志页停止轮询；暂停时保留已渲染内容。自动滚动仅在用户处于底部时生效。
+// 依赖：api() 负责 GET 与登录；DELETE 用独立的 apiRaw()。
+// ===========================================================================
+let logTimer=null, logSince=0, logPaused=false, logLevel=2;
+const LEVEL_CHAR=['V','D','I','W','E'];
+
+// 支持任意 HTTP 方法的轻量请求（主要为 DELETE 清空日志），沿用统一 token 与错误处理
+async function apiRaw(path, method){
+  try{
+    const headers={'X-Auth-Token':authToken,'X-Requested-With':'MOSS-Admin'};
+    const r=await fetch(apiBase+path,{method,headers});
+    if(r.status===401 && await ensureLogin()) return apiRaw(path,method);
+    const j=await r.json();
+    if(j.ok===false){toast('失败：'+(j.message||'未知错误'));return null;}
+    return j;
+  }catch(e){toast('连接失败');return null;}
+}
+
+// 渲染一条日志为 DOM 节点（文本用 textContent，杜绝 HTML 注入）
+function appendLogRow(entry){
+  const term=$('logTerminal');
+  if(term.querySelector('.log-empty')) term.innerHTML='';
+  const row=document.createElement('div');
+  const lv=LEVEL_CHAR[entry.lvl]||'I';
+  row.className='log-row lv-'+lv;
+  const ln=document.createElement('span'); ln.className='ln'; ln.textContent=entry.seq;
+  const lvEl=document.createElement('span'); lvEl.className='lv'; lvEl.textContent=lv;
+  const tx=document.createElement('span'); tx.className='tx'; tx.textContent=entry.msg||'';
+  row.append(ln,lvEl,tx);
+  term.appendChild(row);
+  // 仅当用户原本就在底部附近时自动滚动，避免打断历史查看
+  const nearBottom=term.scrollHeight-term.scrollTop-term.clientHeight<40;
+  if(nearBottom) term.scrollTop=term.scrollHeight;
+}
+
+async function pollRuntimeLog(){
+  if(logPaused) return;
+  try{
+    const headers={'X-Auth-Token':authToken,'X-Requested-With':'MOSS-Admin'};
+    const r=await fetch(apiBase+'/api/runtime-log?since='+logSince+'&level='+logLevel+'&limit=200',{headers});
+    if(r.status===401){ if(await ensureLogin()) return pollRuntimeLog(); return; }
+    const j=await r.json();
+    if(j.ok===false) return;
+    (j.entries||[]).forEach(appendLogRow);
+    // 即使过滤后无新行，也要推进游标，避免重复拉取已被过滤的条目
+    logSince=Math.max(logSince, j.latest||0);
+    $('logCount').textContent='缓冲 '+(j.count||0)+' 条';
+    setLogLive(true);
+  }catch(e){ setLogLive(false); }
+}
+
+function setLogLive(on){
+  $('logLiveDot').classList.toggle('off',!on);
+  $('logLiveText').textContent=logPaused?'已暂停':(on?'接收中':'连接中断');
+}
+
+function startLogPolling(){
+  if(logTimer) return;
+  // 进入面板时重置游标，展示当前缓冲快照；之后增量
+  logSince=0;
+  $('logTerminal').innerHTML='<div class="log-empty">读取日志缓冲…</div>';
+  pollRuntimeLog();
+  logTimer=setInterval(pollRuntimeLog,2000);
+}
+
+function stopLogPolling(){
+  if(logTimer){clearInterval(logTimer);logTimer=null;}
+  setLogLive(false);
+}
+
+// 级别筛选：切换后清空并按新阈值全量重拉
+$('logLevelSeg').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-level]');
+  if(!btn)return;
+  logLevel=parseInt(btn.dataset.level,10);
+  $('logLevelSeg').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));
+  if(logTimer) startLogPolling(); // 重置游标全量重拉
+});
+
+// 暂停/继续：暂停只停轮询，不清空已显示内容
+$('logPauseBtn').onclick=()=>{
+  logPaused=!logPaused;
+  const b=$('logPauseBtn');
+  b.textContent=logPaused?'▶ 继续':'⏸ 暂停';
+  b.setAttribute('aria-pressed',String(logPaused));
+  setLogLive(!logPaused);
+};
+
+// 清空：调用 DELETE 接口，前端同步清空显示
+$('logClearBtn').onclick=async()=>{
+  const j=await apiRaw('/api/runtime-log','DELETE');
+  if(!j)return;
+  $('logTerminal').innerHTML='<div class="log-empty">日志已清空，等待新日志…</div>';
+  $('logCount').textContent='缓冲 0 条';
+  logSince=0;
+  toast('日志已清空');
+};
+
+// 审计日志：手动刷新，读取既有 /api/logs（操作记录 + MCP 调用）
+$('auditRefreshBtn').onclick=async()=>{
+  const j=await api('/api/logs'); if(!j)return;
+  const term=$('auditTerminal');
+  if(term.querySelector('.log-empty')) term.innerHTML='';
+  else term.innerHTML='';
+  const rows=[];
+  (j.logs||[]).forEach(x=>rows.push({t:x.t,title:x.action||x.event||'操作',detail:x.detail||'',ok:x.ok!==false}));
+  (j.mcp||[]).forEach(x=>rows.push({t:x.t,title:x.tool||'MCP',detail:x.detail||'',ok:x.ok!==false}));
+  rows.sort((a,b)=>(b.t||0)-(a.t||0));
+  if(rows.length===0){term.innerHTML='<div class="log-empty">暂无操作记录</div>';return;}
+  rows.forEach(x=>{
+    const row=document.createElement('div');
+    row.className='log-row '+(x.ok?'lv-I':'lv-E');
+    const ln=document.createElement('span'); ln.className='ln'; ln.textContent=x.t!=null?((x.t/1000)|0)+'s':'—';
+    const lv=document.createElement('span'); lv.className='lv'; lv.textContent=x.ok?'·':'!';
+    const tx=document.createElement('span'); tx.className='tx';
+    tx.textContent=(x.title||'')+(x.detail?' — '+x.detail:'');
+    row.append(ln,lv,tx); term.appendChild(row);
+  });
+  term.scrollTop=0;
+};
 let effect='auto', axis='h', dir=1, red=0, ledTouched=0;
 let ledTarget='main', ledState=null;
 let miscLoaded=false, orient=0, timeTouched=0, mqttLoaded=false, displayInfo=null;

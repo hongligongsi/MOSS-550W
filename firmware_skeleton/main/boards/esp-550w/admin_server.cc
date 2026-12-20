@@ -28,6 +28,7 @@
 #include "mcp_tools/mcp_local_ota.h"
 #include "ota_logic.h"
 #include "mcp_log.h"
+#include "runtime_log.h"     // 运行日志环形缓冲（捕获 esp_log，供后台"日志查看"面板）
 #include "skyeye_stream.h"
 
 #include <lwip/sockets.h>         // getpeername / inet_ntop：读取来源 IP
@@ -1224,6 +1225,52 @@ esp_err_t HandleLogsGet(httpd_req_t* req) {
 }
 
 // ============================================================================
+// GET /api/runtime-log —— 设备运行日志（捕获的 esp_log 串口输出）
+// 查询参数（均可选）：
+//   since=<seq>  只返回序号大于该值的条目（增量轮询，前端据此避免重复渲染）
+//   limit=<n>    最多返回条数（防响应过大，默认返回全部缓冲）
+//   level=<n>    最低级别 0=V 1=D 2=I 3=W 4=E（不传返回全部）
+// 返回：{"ok":true,"entries":[...],"count":已缓冲总数,"latest":最新seq,"dropped":丢弃数}
+// ============================================================================
+esp_err_t HandleRuntimeLogGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+
+    int since = 0, limit = 0, level = -1;
+    char query[128] = {};
+    char val[32] = {};
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+        if (httpd_query_key_value(query, "since", val, sizeof(val)) == ESP_OK) {
+            since = std::atoi(val);
+        }
+        val[0] = '\0';
+        if (httpd_query_key_value(query, "limit", val, sizeof(val)) == ESP_OK) {
+            limit = std::atoi(val);
+        }
+        val[0] = '\0';
+        if (httpd_query_key_value(query, "level", val, sizeof(val)) == ESP_OK) {
+            level = std::atoi(val);
+        }
+    }
+
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON* entries = cJSON_Parse(RuntimeLogToJson(since, limit, level).c_str());
+    cJSON_AddItemToObject(root, "entries", entries != nullptr ? entries : cJSON_CreateArray());
+    cJSON_AddNumberToObject(root, "count", RuntimeLogCount());
+    cJSON_AddNumberToObject(root, "latest", RuntimeLogLatestSeq());
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// DELETE /api/runtime-log —— 清空运行日志缓冲（只读模式下拒绝）
+// ============================================================================
+esp_err_t HandleRuntimeLogDelete(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    RuntimeLogClear();
+    return SendJson(req, MakeOk("runtime log cleared"));
+}
+
+// ============================================================================
 // GET /api/config/export —— 导出可持久化配置
 // ============================================================================
 esp_err_t HandleConfigExport(httpd_req_t* req) {
@@ -1690,6 +1737,8 @@ httpd_uri_t kUris[] = {
     { "/api/security",     HTTP_POST,    HandleSecurityPost, nullptr },
     { "/api/password",     HTTP_POST,    HandlePasswordPost, nullptr },
     { "/api/logs",         HTTP_GET,     HandleLogsGet,      nullptr },
+    { "/api/runtime-log",  HTTP_GET,     HandleRuntimeLogGet,    nullptr },
+    { "/api/runtime-log",  HTTP_DELETE,  HandleRuntimeLogDelete, nullptr },
     { "/api/config/export", HTTP_GET,    HandleConfigExport, nullptr },
     { "/api/config/import", HTTP_POST,   HandleConfigImport, nullptr },
     { "/api/camera",       HTTP_GET,     HandleCameraGet,    nullptr },
@@ -1728,6 +1777,10 @@ esp_err_t AdminServer::Start(uint16_t port) {
     // 初始化管理员口令 / 会话 / 只读与来源限制设置（NVS 持久化）
     AdminAuth::GetInstance().Init();
 
+    // 安装运行日志钩子：从此刻起捕获所有 esp_log 输出到环形缓冲，
+    // 供后台"日志查看"面板远程读取（钩子内会转发原回调，串口输出不受影响）。
+    RuntimeLogInit();
+
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = port;
     // 控制套接字绑定 127.0.0.1:ctrl_port，每个 httpd 实例必须独占一个端口号。
@@ -1735,7 +1788,7 @@ esp_err_t AdminServer::Start(uint16_t port) {
     // EADDRINUSE 并被其 ESP_ERROR_CHECK 直接 abort。
     config.ctrl_port = ESP_HTTPD_DEF_CTRL_PORT + 1;
     config.uri_match_fn = httpd_uri_match_wildcard;
-    config.max_uri_handlers = 36;   // 当前 30 条，留余量
+    config.max_uri_handlers = 40;   // 当前 32 条，留余量
     config.stack_size = 8192;
 
     httpd_handle_t server = nullptr;

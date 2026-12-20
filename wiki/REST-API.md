@@ -356,6 +356,33 @@ curl -X POST http://<设备IP>:8080/api/led \
 }
 ```
 
+### GET /api/runtime-log / DELETE /api/runtime-log
+
+设备**运行日志**（捕获 `esp_log` 串口输出，供后台「运行日志」面板远程查看）。环形缓冲 64 条，启动后台之后的日志才会被捕获，更早的启动日志仍需串口查看。
+
+`GET` 查询参数（均可选）：
+
+| 参数 | 说明 |
+|---|---|
+| `since` | 只返回序号大于该值的条目（增量轮询，默认 0 返回全部） |
+| `limit` | 最多返回条数（默认不限，前端每 2 秒取 200 条） |
+| `level` | 最低级别 `0=V 1=D 2=I 3=W 4=E`（默认不过滤） |
+
+```json
+{
+  "ok": true,
+  "entries": [
+    {"seq": 128, "t": 45320, "lvl": 2, "tag": "admin_server", "msg": "I (45320) admin_server: Admin server started on port 8080"}
+  ],
+  "count": 64,
+  "latest": 128
+}
+```
+
+`lvl` 为数字级别，`seq` 全局自增（清空后不回退，便于增量轮询）。`DELETE` 清空缓冲（只读模式下拒绝），返回 `{"ok":true,"message":"runtime log cleared"}`。
+
+> 实现说明：通过 `esp_log_set_vprintf`（IDF v6 位于 `esp_log_write.h`）挂钩子旁路采集，同时把日志转发给原回调，串口输出不受影响。钩子内禁止再调用 `ESP_LOG*`（避免递归）。
+
 ### GET /api/config/export / POST /api/config/import
 
 导出/导入可持久化配置，字段包括：
