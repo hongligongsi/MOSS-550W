@@ -22,6 +22,35 @@
 
 > 本项目用 assets 分区放模型，不用 esp-sr 的 model 分区，所以没有独立的 `srmodels.bin` 文件——它被打进了 `generated_assets.bin`。
 
+## 0.1 网页烧录器（零安装，推荐新手）
+
+不想装 ESP-IDF / Python esptool，可用项目自带的网页烧录器，在 Chrome / Edge 里直接把固件烧进板子。
+
+**准备**
+
+- Chrome / Edge 89+；页面必须运行在 `localhost` 或 HTTPS 下，**不要直接双击 `file://` 打开**；
+- 用 Type-C **数据线**连接 550W 板子，打开电源开关，确认系统里出现串口。
+
+**启动方式**
+
+1. 从 [v3.1-moss Release](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss) 下载固件包并解压；
+2. 进入解包目录的 `web_flasher/`，双击 `start_flasher.bat`（需要本机装有 Python 3）；它会启动 `http://localhost:8765/` 并自动打开浏览器；
+3. 仓库内也可直接运行 `web_flasher/start_flasher.bat`；在线入口部署后为 `https://hongligongsi.github.io/MOSS-550W/web_flasher/`。
+
+**页面五步**
+
+1. 环境检查 → 2. 选择串口并识别芯片 → 3. 载入固件 → 4. SHA256 校验并写入 5 个分区 → 5. 硬复位，热点 `MOSS-550W-XXXX` 出现。
+
+固件来源支持双模式：**在线拉取**最新 Release 的 zip 自动解压，或**本地选择** `manifest.json` + 5 个 bin。两种模式都逐文件校验 SHA256，不匹配直接拒绝烧录。
+
+**参数**：固定 `ESP32-S3 / DIO / 80MHz / 16MB`。**首次烧录或换分区表勾选「全片擦除」**；普通重烧不勾，可保留 NVS 里的配网信息。
+
+**注意**
+
+- 在线模式需要能访问 GitHub 和 CDN；网络不通时改用本地文件模式，校验逻辑完全相同；
+- 若一直停在「正在同步芯片」，按住 BOOT 再点按 RST 进入手动下载模式后重试；
+- 现网 V2.1 设备必须先用网页烧录器（或 esptool）烧一次 v3.1-moss，才能使用后续 HTTP OTA——旧固件没有强制升级旁路。
+
 ## 1. 上电与烧录说明（新手必读）
 
 按下面顺序操作，可避免 90% 的"烧不进去 / 烧完没反应"：

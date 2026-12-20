@@ -13,7 +13,7 @@
 #   2b. 写入镜像工程名钩子与版本号（esp_app_desc = MOSS-550W / $FwVersion）
 #   3. 重新生成后台内嵌页 admin_page.cc（HTML 是源文件，.cc 是生成物）
 #   4. idf.py build
-#   5. 收集 5 个烧录产物 + SHA256 + manifest.json + 文档 + 烧录命令
+#   5. 收集 5 个烧录产物 + SHA256 + manifest.json + 文档 + 烧录命令 + 网页烧录器
 #   6. 打 zip 到 releases/，并额外生成源码发布包
 #
 # 注意：换电脑时只需修改下面「路径配置」区的 4 个路径。
@@ -189,6 +189,14 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
 foreach ($doc in @('Flash-and-Verify-MOSS.md', 'REST-API.md', 'Release-Notes.md')) {
     $docPath = Join-Path $RepoRoot ('wiki\' + $doc)
     if (Test-Path $docPath) { Copy-Item -LiteralPath $docPath -Destination $pkgDir -Force }
+}
+
+# 附带网页烧录器：解压后运行 web_flasher/start_flasher.bat，浏览器直烧，无需装 ESP-IDF。
+# 整个目录复制（含 index.html 与启动脚本），在线拉取的固件来源仍指向本仓库 Release。
+$FlashDir = Join-Path $RepoRoot 'web_flasher'
+if (Test-Path $FlashDir) {
+    Copy-Item -LiteralPath $FlashDir -Destination (Join-Path $pkgDir 'web_flasher') -Recurse -Force
+    Write-Host '  已附带网页烧录器：web_flasher/start_flasher.bat' -ForegroundColor DarkGray
 }
 
 # 直接可复制的 esptool 命令（图形工具按 manifest.json 的地址表填也行）

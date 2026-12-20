@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MOSS 550W · 网页烧录器</title>
+<!--
+  MOSS 550W 网页烧录器（单文件，零安装）
+  ---------------------------------------------------------------------------
+  用途：在浏览器里直接把 v3.1-moss 的 5 个固件产物烧进 ESP32-S3 N16R8。
+        用于首次烧录、救砖、换分区表——现网 V2.1 设备必须先走这里一次，
+        才能使用后续 HTTP OTA（旧固件没有强制升级旁路）。
+
+  技术：esptool-js 0.7.1（Espressif 官方，Web Serial API）+ Web Crypto SHA256。
+        浏览器要求 Chrome / Edge 89+，且页面必须运行在 localhost 或 HTTPS 下。
+
+  依赖：esptool-js 从 unpkg 固定版本加载；JSZip 从 cdnjs 加载，用于解压
+        GitHub Release 的固件 zip。首次使用需要联网，之后浏览器会缓存。
+
+  固件来源（双模式）：
+        1. 在线：拉取 GitHub 最新 Release 的固件 zip，自动解压并按 manifest 校验；
+        2. 本地：手动选择发布包解压后的 manifest.json + 5 个 bin，完全离线校验。
+
+  设计：遵循 Apple HIG——系统字体、清晰层级、克制动效、深浅色自适应、
+        44px 触控目标。MOSS 红只用于主按钮与关键状态，不滥用。
+-->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  /* ============ 设计令牌：颜色 / 字体 / 间距（与项目看板保持一致） ============ */
+  :root {
+    --bg: #f5f5f7;
+    --surface: rgba(255, 255, 255, 0.78);
+    --surface-solid: #ffffff;
+    --ink: #1d1d1f;
+    --ink-2: #6e6e73;
+    --ink-3: #a1a1a6;
+    --separator: rgba(0, 0, 0, 0.09);
+    --accent: #e5462c;          /* MOSS 红 */
+    --accent-soft: rgba(255, 69, 58, 0.12);
+    --blue: #0071e3;
+    --green: #1d8a4b;
+    --red: #d70015;
+    --amber: #b45309;
+    --shadow: 0 8px 30px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
+    --radius: 18px;
+    --radius-sm: 12px;
+    --maxw: 900px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+            "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+    --term-bg: #0b1020;
+    --term-ink: #cbd5e1;
+  }
+  /* 深色模式：整套语义令牌翻转，避免硬编码颜色造成不可读 */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #000000;
+      --surface: rgba(28, 28, 30, 0.76);
+      --surface-solid: #1c1c1e;
+      --ink: #f5f5f7;
+      --ink-2: #a1a1a6;
+      --ink-3: #6e6e73;
+      --separator: rgba(255, 255, 255, 0.12);
+      --accent: #ff453a;
+      --accent-soft: rgba(255, 69, 58, 0.18);
+      --blue: #0a84ff;
+      --green: #30d158;
+      --red: #ff453a;
+      --amber: #ff9f0a;
+      --shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+      --term-bg: #000000;
+      --term-ink: #a1a1a6;
+    }
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: var(--font);
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    transition: background .4s, color .4s;
+  }
+
+  /* ============ 顶部导航：毛玻璃，与项目看板一致 ============ */
+  nav {
+    position: sticky; top: 0; z-index: 50;
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    background: var(--surface);
+    border-bottom: 1px solid var(--separator);
+  }
+  .nav-inner {
+    max-width: var(--maxw); margin: 0 auto; padding: 0 22px;
+    height: 52px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -.01em; }
+  .brand .lens {
+    width: 20px; height: 20px; border-radius: 50%;
+    background: radial-gradient(circle at 38% 32%, #ff8a7a 0%, var(--accent) 42%, #7a0f05 100%);
+  }
+  .nav-links { display: flex; gap: 20px; }
+  .nav-links a { color: var(--ink); opacity: .68; text-decoration: none; font-size: 13px; }
+  .nav-links a:hover { opacity: 1; }
+  @media (max-width: 640px) { .nav-links { display: none; } }
+
+  /* ============ 通用容器与排版 ============ */
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 22px; }
+  .hero { text-align: center; padding: 52px 22px 30px; }
+  .eyebrow {
+    display: inline-block; font-size: 12px; font-weight: 500; letter-spacing: .08em;
+    color: var(--accent); background: var(--accent-soft);
+    padding: 5px 12px; border-radius: 999px; margin-bottom: 16px;
+  }
+  .hero h1 { font-size: clamp(30px, 5vw, 44px); letter-spacing: -.03em; line-height: 1.15; }
+  .hero h1 span { color: var(--accent); }
+  .hero .sub { margin-top: 12px; font-size: 15px; color: var(--ink-2); }
+  .hero .hint { margin-top: 6px; font-size: 13px; color: var(--ink-3); }
+
+  /* ============ 步骤卡片 ============ */
+  .steps { display: grid; gap: 14px; padding-bottom: 20px; }
+  .card {
+    background: var(--surface-solid);
+    border: 1px solid var(--separator);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 22px;
+  }
+  .card-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .badge {
+    flex: none; width: 28px; height: 28px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: var(--accent-soft); color: var(--accent);
+    font-size: 13px; font-weight: 600;
+  }
+  .card h2 { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+  .card .desc { font-size: 13px; color: var(--ink-2); margin: -6px 0 14px 40px; }
+
+  /* ============ 控件 ============ */
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 44px; padding: 0 20px; border: 0; border-radius: var(--radius-sm);
+    background: var(--accent); color: #fff; font-family: var(--font);
+    font-size: 14px; font-weight: 500; cursor: pointer;
+    transition: opacity .2s, transform .1s;
+  }
+  .btn:hover:not(:disabled) { opacity: .88; }
+  .btn:active:not(:disabled) { transform: scale(.98); }
+  .btn:disabled { opacity: .38; cursor: not-allowed; }
+  .btn.secondary {
+    background: var(--surface-solid); color: var(--ink);
+    border: 1px solid var(--separator);
+  }
+  .btn.blue { background: var(--blue); }
+  .btn.danger { background: var(--red); }
+  .btn.small { min-height: 36px; padding: 0 14px; font-size: 13px; }
+
+  .field {
+    flex: 1; min-width: 220px; min-height: 44px; padding: 0 14px;
+    border: 1px solid var(--separator); border-radius: var(--radius-sm);
+    background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 13px;
+  }
+  .field:focus { outline: 2px solid var(--blue); outline-offset: 1px; }
+  label.check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); cursor: pointer; min-height: 44px; }
+  label.check input { width: 17px; height: 17px; accent-color: var(--accent); }
+
+  /* ============ 状态条 / 进度条 ============ */
+  .status {
+    display: flex; align-items: flex-start; gap: 8px;
+    min-height: 22px; margin-top: 12px; font-size: 13px; color: var(--ink-2);
+  }
+  .status .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); margin-top: 7px; }
+  .status.ok .dot { background: var(--green); }
+  .status.warn .dot { background: var(--amber); }
+  .status.err .dot { background: var(--red); }
+  .status.err { color: var(--red); }
+  .status.ok { color: var(--green); }
+
+  .progress {
+    height: 8px; margin-top: 14px; border-radius: 999px;
+    background: var(--bg); border: 1px solid var(--separator); overflow: hidden;
+  }
+  .progress i {
+    display: block; width: 0; height: 100%;
+    background: var(--accent); border-radius: 999px;
+    transition: width .2s ease;
+  }
+
+  /* ============ 固件清单表 ============ */
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 14px; }
+  th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--separator); }
+  th { font-weight: 500; color: var(--ink-3); font-size: 12px; }
+  td.mono { font-family: var(--mono); font-size: 12px; }
+  td.ok { color: var(--green); }
+  td.err { color: var(--red); }
+  .meta-line { font-size: 12px; color: var(--ink-3); margin-top: 10px; font-family: var(--mono); word-break: break-all; }
+
+  /* ============ 日志终端 ============ */
+  .terminal {
+    height: 230px; overflow: auto; padding: 14px;
+    background: var(--term-bg); color: var(--term-ink);
+    border-radius: var(--radius-sm); font-family: var(--mono);
+    font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-all;
+  }
+
+  /* ============ 页脚 ============ */
+  footer {
+    max-width: var(--maxw); margin: 0 auto; padding: 24px 22px 40px;
+    font-size: 12px; color: var(--ink-3); text-align: center;
+    border-top: 1px solid var(--separator);
+  }
+  footer code { font-family: var(--mono); }
+
+  /* ============ 窄屏适配 ============ */
+  @media (max-width: 600px) {
+    .hero { padding-top: 36px; }
+    .card { padding: 18px; }
+    .card .desc { margin-left: 0; }
+    table { font-size: 12px; }
+    th, td { padding: 7px 5px; }
+  }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-inner">
+    <div class="brand"><span class="lens"></span>MOSS 550W · 网页烧录器</div>
+    <div class="nav-links">
+      <a href="../index.html">项目看板</a>
+      <a href="https://github.com/hongligongsi/MOSS-550W/releases">固件下载</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero wrap">
+  <div class="eyebrow">零安装 · 浏览器直烧</div>
+  <h1>把固件烧进 <span>550W</span></h1>
+  <div class="sub">ESP32-S3 N16R8 · v3.1-moss · 5 个分区一次写入</div>
+  <div class="hint">首次烧录 / 救砖 / 换分区表请用这里；后续升级用设备后台的 OTA</div>
+</header>
+
+<main class="wrap">
+
+  <!-- 步骤 1：环境检查。Web Serial 需要安全上下文，提前拦截并给出明确指引 -->
+  <div class="steps">
+    <section class="card" id="card-env">
+      <div class="card-head"><span class="badge">1</span><h2>检查浏览器环境</h2></div>
+      <div class="status" id="st-env"><span class="dot"></span><span>正在检查…</span></div>
+      <div class="desc" style="margin-bottom:0">
+        需要 Chrome / Edge 89+，且页面运行在 <code>localhost</code> 或 HTTPS 下。
+        不支持 Safari 和 Firefox（它们没有 Web Serial API）。
+      </div>
+    </section>
+
+    <!-- 步骤 2：串口连接。连接成功后自动识别芯片型号 -->
+    <section class="card" id="card-port">
+      <div class="card-head"><span class="badge">2</span><h2>连接板子串口</h2></div>
+      <div class="desc">插上 Type-C 并打开电源开关，然后点下面的按钮选择串口。若一直连不上，按住 BOOT 再按一下 RST 进入下载模式。</div>
+      <div class="row">
+        <button class="btn blue" id="btn-connect">选择串口并连接</button>
+        <button class="btn secondary small" id="btn-disconnect" disabled>断开</button>
+      </div>
+      <div class="status" id="st-port"><span class="dot"></span><span>尚未连接</span></div>
+    </section>
+
+    <!-- 步骤 3：固件来源。双模式：在线拉 Release / 本地选文件 -->
+    <section class="card" id="card-fw">
+      <div class="card-head"><span class="badge">3</span><h2>载入固件并校验</h2></div>
+      <div class="desc">
+        在线模式自动拉取最新 Release 固件包；本地模式请选择发布包解压后的
+        <code>manifest.json</code> 和 5 个 bin。两种方式都会逐文件校验 SHA256，不匹配就拒绝烧录。
+      </div>
+      <div class="row">
+        <button class="btn" id="btn-online" disabled>从 GitHub 拉取最新版</button>
+        <label class="btn secondary" for="local-files" id="label-local" style="pointer-events:none;opacity:.38">选择本地固件文件</label>
+        <input class="field" type="file" id="local-files" multiple accept=".bin,.json" style="display:none" />
+      </div>
+      <div class="meta-line" id="fw-meta">未载入固件</div>
+      <table id="fw-table" style="display:none">
+        <thead><tr><th>文件</th><th>地址</th><th>大小</th><th>校验</th></tr></thead>
+        <tbody id="fw-tbody"></tbody>
+      </table>
+      <div class="status" id="st-fw"><span class="dot"></span><span>等待载入固件</span></div>
+    </section>
+
+    <!-- 步骤 4：烧录。固定项目参数：esp32s3 / dio / 80m / 16MB -->
+    <section class="card" id="card-flash">
+      <div class="card-head"><span class="badge">4</span><h2>开始烧录</h2></div>
+      <div class="desc">
+        参数已按本项目固定：<code>ESP32-S3 · DIO · 80MHz · 16MB</code>。
+        首次烧录或改过分区表请勾选全片擦除；普通升级可不勾，保留 NVS 配网信息。
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="chk-erase" /> 全片擦除（首次烧录 / 换分区表时勾选）</label>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn danger" id="btn-flash" disabled>确认烧录 5 个分区</button>
+      </div>
+      <div class="progress"><i id="bar"></i></div>
+      <div class="status" id="st-flash"><span class="dot"></span><span>等待开始</span></div>
+    </section>
+
+    <!-- 日志终端：esptool-js 的连接、写入、校验输出全部落在这里 -->
+    <section class="card">
+      <div class="card-head"><span class="badge">5</span><h2>烧录日志</h2></div>
+      <div class="terminal" id="log">等待连接…</div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  固件与文档来自 <b>MOSS 550W</b> 开源复刻项目 · 烧录引擎为 Espressif 官方 <code>esptool-js 0.7.1</code><br>
+  烧录完成后板子会开启热点 <code>MOSS-550W-XXXX</code>，用手机访问 <code>192.168.4.1</code> 配网
+</footer>
+
+<script type="module">
+/* ===========================================================================
+   网页烧录器主逻辑
+   ---------------------------------------------------------------------------
+   流程：环境检查 → 连接串口 → 载入固件 → 校验 → 写入 → 硬复位
+   所有固件在写入前都经过 Web Crypto 的 SHA256 校验，与 manifest 逐项比对。
+   =========================================================================== */
+
+// ---------- DOM 快捷方式 ----------
+const $ = (id) => document.getElementById(id);
+
+// ---------- 全局状态：连接对象、固件列表、忙碌标记 ----------
+const state = {
+  port: null,          // Web Serial 的 SerialPort
+  transport: null,     // esptool-js 的 Transport
+  loader: null,        // esptool-js 的 ESPLoader
+  chip: '',            // 识别到的芯片型号
+  files: [],           // [{ name, address, data, size, sha256, note }]
+  totalBytes: 0,       // 全部固件字节数，用于总进度
+  busy: false,         // 防止重复点击
+};
+
+// ---------- 烧录引擎：动态导入，失败时给出友好提示 ----------
+// 使用固定版本避免上游更新导致 API 漂移；bundle.js 已内联 pako 与 stub。
+let ESPLoader, Transport;
+try {
+  ({ ESPLoader, Transport } = await import('https://unpkg.com/esptool-js@0.7.1/bundle.js'));
+} catch (err) {
+  setStatus('st-env', 'err', '烧录引擎加载失败：' + err.message + '（首次使用需联网，或检查网络代理）');
+}
+
+// ---------- 状态栏更新：text 为显示文案，kind 为 ok / warn / err / 空 ----------
+function setStatus(id, kind, text) {
+  const el = $(id);
+  el.className = 'status' + (kind ? ' ' + kind : '');
+  el.querySelector('span:last-child').textContent = text;
+}
+
+// ---------- 日志：实现 esptool-js 要求的 terminal 接口 ----------
+function appendLog(text) {
+  const box = $('log');
+  box.textContent += text;
+  box.scrollTop = box.scrollHeight; // 自动滚到底部，方便看实时进度
+}
+const terminal = {
+  clean() { $('log').textContent = ''; },
+  write(data) { appendLog(data); },
+  writeLine(data) { appendLog(data + '\n'); },
+};
+
+// ---------- 步骤 1：环境检查 ----------
+function checkEnvironment() {
+  const hasSerial = 'serial' in navigator;
+  const secure = window.isSecureContext;
+  const hasJsZip = typeof JSZip !== 'undefined';
+  if (!hasSerial) {
+    setStatus('st-env', 'err', '当前浏览器不支持 Web Serial，请使用 Chrome 或 Edge 89+');
+    return false;
+  }
+  if (!secure) {
+    setStatus('st-env', 'err', '页面不是安全上下文，请用 localhost 或 HTTPS 打开（不要用 file:// 或直接双击）');
+    return false;
+  }
+  if (!ESPLoader || !Transport) {
+    setStatus('st-env', 'err', '烧录引擎未加载，请检查网络后刷新页面');
+    return false;
+  }
+  if (!hasJsZip) {
+    setStatus('st-env', 'warn', 'JSZip 未加载：在线拉取不可用，但仍可用本地文件模式烧录');
+  }
+  setStatus('st-env', 'ok', '环境正常：Web Serial 可用，烧录引擎已就绪');
+  $('btn-connect').disabled = false;
+  $('btn-online').disabled = !hasJsZip;
+  $('label-local').style.pointerEvents = 'auto';
+  $('label-local').style.opacity = '1';
+  return true;
+}
+
+// ---------- 步骤 2：连接串口并识别芯片 ----------
+async function connectPort() {
+  if (state.busy) return;
+  state.busy = true;
+  $('btn-connect').disabled = true;
+  setStatus('st-port', '', '正在请求串口…');
+  try {
+    // 不限制 VID：测试板用 FTDI，量产板可能用 ESP32-S3 内置 USB-Serial-JTAG
+    const port = await navigator.serial.requestPort();
+    const transport = new Transport(port, true);
+    const loader = new ESPLoader({
+      transport,
+      baudrate: 115200,
+      terminal,
+      debugLogging: false,
+    });
+    setStatus('st-port', '', '正在同步芯片，请稍候…');
+    const chip = await loader.main('default_reset');
+    state.port = port;
+    state.transport = transport;
+    state.loader = loader;
+    state.chip = chip || 'ESP32-S3';
+    setStatus('st-port', 'ok', '已连接：' + state.chip + '（识别成功即可开始载入固件）');
+    appendLog('\n=== 芯片已识别：' + state.chip + ' ===\n');
+    $('btn-disconnect').disabled = false;
+    $('btn-connect').textContent = '重新选择串口';
+  } catch (err) {
+    setStatus('st-port', 'err', '连接失败：' + err.message + '（可尝试按住 BOOT + 点按 RST 后重试）');
+    appendLog('\n连接失败：' + err.message + '\n');
+  } finally {
+    state.busy = false;
+    $('btn-connect').disabled = false;
+  }
+}
+
+// ---------- 断开串口：烧录结束后释放，避免占用 ----------
+async function disconnectPort() {
+  if (!state.transport) return;
+  try { await state.transport.disconnect(); } catch { /* 端口可能已由设备复位 */ }
+  state.port = null;
+  state.transport = null;
+  state.loader = null;
+  state.chip = '';
+  $('btn-disconnect').disabled = true;
+  setStatus('st-port', '', '已断开');
+}
+
+// ---------- SHA256：Web Crypto，返回小写十六进制 ----------
+async function sha256(data) {
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// ---------- 把 manifest 里的十六进制地址字符串转成数字 ----------
+function parseAddress(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : parseInt(String(value), 16);
+}
+
+// ---------- 载入固件：files 为 [{name, address, data, sha256, size}] ----------
+async function applyFirmware(manifest, files) {
+  if (!manifest.files || !Array.isArray(manifest.files)) throw new Error('manifest 缺少 files 数组');
+  const ready = [];
+  let total = 0;
+  for (const entry of manifest.files) {
+    const file = files[entry.file];
+    if (!file) throw new Error('缺少固件文件：' + entry.file);
+    const data = new Uint8Array(file);
+    const actual = await sha256(data);
+    const expect = (entry.sha256 || '').toLowerCase();
+    const ok = actual === expect;
+    ready.push({
+      name: entry.file,
+      address: parseAddress(entry.address),
+      data,
+      size: data.byteLength,
+      sha256: actual,
+      note: entry.note || '',
+      ok,
+    });
+    total += data.byteLength;
+  }
+  const bad = ready.filter(f => !f.ok);
+  if (bad.length) throw new Error('SHA256 校验失败：' + bad.map(f => f.name).join('、') + '，已拒绝烧录');
+
+  state.files = ready;
+  state.totalBytes = total;
+
+  // 渲染固件清单表，让用户确认地址和大小
+  $('fw-tbody').innerHTML = ready.map(f => `
+    <tr>
+      <td>${f.name}</td>
+      <td class="mono">0x${f.address.toString(16).toUpperCase()}</td>
+      <td class="mono">${f.size.toLocaleString()} B</td>
+      <td class="ok">✓ 通过</td>
+    </tr>`).join('');
+  $('fw-table').style.display = 'table';
+  $('fw-meta').textContent = (manifest.name || 'MOSS 固件') + ' · ' +
+    (manifest.version || '') + ' · ' + (manifest.commit || '') + ' · ' +
+    (manifest.flash_mode || 'dio / 80MHz / 16MB');
+  setStatus('st-fw', 'ok', '已载入 ' + ready.length + ' 个分区，SHA256 全部通过，可以烧录');
+  $('btn-flash').disabled = false;
+}
+
+// ---------- 步骤 3a：在线模式——拉取 GitHub 最新 Release 的固件 zip ----------
+async function loadOnline() {
+  if (state.busy) return;
+  state.busy = true;
+  $('btn-online').disabled = true;
+  setStatus('st-fw', '', '正在查询最新 Release…');
+  try {
+    // GitHub API 允许跨域；只取固件包，排除源码包
+    const api = 'https://api.github.com/repos/hongligongsi/MOSS-550W/releases/latest';
+    const res = await fetch(api);
+    if (!res.ok) throw new Error('GitHub API 返回 HTTP ' + res.status);
+    const rel = await res.json();
+    const asset = rel.assets.find(a => a.name.endsWith('.zip') && !a.name.includes('source'));
+    if (!asset) throw new Error('Release 中没有找到固件包');
+
+    setStatus('st-fw', '', '正在下载 ' + asset.name + '（约 4.5 MB）…');
+    const blob = await fetch(asset.browser_download_url).then(r => {
+      if (!r.ok) throw new Error('下载失败 HTTP ' + r.status);
+      return r.blob();
+    });
+    const zip = await JSZip.loadAsync(blob);
+
+    // 发布包 zip 里是平铺的 5 个 bin + manifest.json
+    const manifestFile = zip.file('manifest.json');
+    if (!manifestFile) throw new Error('固件包内缺少 manifest.json');
+    const manifest = JSON.parse(await manifestFile.async('string'));
+    const files = {};
+    for (const entry of manifest.files) {
+      const zf = zip.file(entry.file);
+      if (!zf) throw new Error('固件包内缺少 ' + entry.file);
+      files[entry.file] = await zf.async('arraybuffer');
+    }
+    await applyFirmware(manifest, files);
+  } catch (err) {
+    setStatus('st-fw', 'err', '在线拉取失败：' + err.message + '（可改用本地文件模式）');
+  } finally {
+    state.busy = false;
+    $('btn-online').disabled = false;
+  }
+}
+
+// ---------- 步骤 3b：本地模式——用户选择 manifest.json + 5 个 bin ----------
+async function loadLocal(fileList) {
+  const picked = Array.from(fileList);
+  const manifestFile = picked.find(f => f.name.toLowerCase() === 'manifest.json');
+  if (!manifestFile) {
+    setStatus('st-fw', 'err', '请把 manifest.json 也一起选中（按住 Ctrl / Cmd 多选）');
+    return;
+  }
+  setStatus('st-fw', '', '正在校验本地文件…');
+  try {
+    const manifest = JSON.parse(await manifestFile.text());
+    const files = {};
+    for (const entry of manifest.files) {
+      const f = picked.find(p => p.name === entry.file);
+      if (!f) throw new Error('缺少文件：' + entry.file);
+      files[entry.file] = await f.arrayBuffer();
+    }
+    await applyFirmware(manifest, files);
+  } catch (err) {
+    setStatus('st-fw', 'err', '本地载入失败：' + err.message);
+  }
+}
+
+// ---------- 步骤 4：真正写入 Flash ----------
+async function flashFirmware() {
+  if (state.busy) return;
+  if (!state.loader) { setStatus('st-flash', 'err', '请先连接串口'); return; }
+  if (!state.files.length) { setStatus('st-flash', 'err', '请先载入固件'); return; }
+  state.busy = true;
+  $('btn-flash').disabled = true;
+  $('btn-connect').disabled = true;
+  $('btn-online').disabled = true;
+  $('bar').style.width = '0%';
+  $('log').textContent = '';
+  setStatus('st-flash', '', '正在写入，请勿断开 USB…');
+
+  try {
+    const eraseAll = $('chk-erase').checked;
+    if (eraseAll) appendLog('>>> 全片擦除（首次烧录 / 换分区表）\n');
+
+    // esptool-js 的 writeFlash 会自己完成写入 + MD5 回读校验
+    await state.loader.writeFlash({
+      fileArray: state.files.map(f => ({ data: f.data, address: f.address })),
+      flashMode: 'dio',
+      flashFreq: '80m',
+      flashSize: '16MB',
+      eraseAll,
+      compress: true,
+      // total 是当前文件的字节数，需要加上前面已完成的文件才是总进度
+      reportProgress: (index, written, total) => {
+        const done = state.files.slice(0, index).reduce((sum, f) => sum + f.size, 0);
+        const pct = Math.min(100, Math.round((done + written) / state.totalBytes * 100));
+        $('bar').style.width = pct + '%';
+        setStatus('st-flash', '', `正在写入 ${state.files[index]?.name || ''} · 总进度 ${pct}%`);
+      },
+    });
+
+    // 硬复位让设备退出下载模式，进入配网流程
+    appendLog('\n>>> 写入完成，正在硬复位…\n');
+    await state.loader.after('hard_reset');
+    $('bar').style.width = '100%';
+    setStatus('st-flash', 'ok', '烧录完成！设备已重启，热点 MOSS-550W-XXXX 即将出现');
+    appendLog('\n=== 烧录成功 ===\n用手机连接热点 MOSS-550W-XXXX，访问 192.168.4.1 完成配网。\n');
+  } catch (err) {
+    setStatus('st-flash', 'err', '烧录失败：' + err.message + '（检查 USB 供电 / 串口占用，必要时进手动下载模式重试）');
+    appendLog('\n烧录失败：' + err.message + '\n');
+  } finally {
+    state.busy = false;
+    $('btn-flash').disabled = false;
+    $('btn-connect').disabled = false;
+    $('btn-online').disabled = false;
+  }
+}
+
+// ---------- 事件绑定 ----------
+$('btn-connect').onclick = connectPort;
+$('btn-disconnect').onclick = disconnectPort;
+$('btn-online').onclick = loadOnline;
+$('btn-flash').onclick = flashFirmware;
+$('local-files').onchange = (e) => { loadLocal(e.target.files); e.target.value = ''; };
+
+// 页面加载即检查环境
+checkEnvironment();
+</script>
+</body>
+</html>
