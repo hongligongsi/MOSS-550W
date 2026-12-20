@@ -12,7 +12,7 @@
 - **代码提交**：以 `806cc4f` 为基准（含 `e45a25d` 镜像工程名 `MOSS-550W` + 版本 `3.1.0` + `X-OTA-Force` 旁路、后台排版优化、主 Logo 与项目看板更新、网页烧录器）
 - **编译环境**：ESP-IDF v6.1.1 / ESP32-S3 / 分区表 `partitions/v2/16m_550w.csv`
 - **产物**：`xiaozhi.bin` = 0x449030（4,493,360 字节），app 分区剩余 28%；镜像头已核验 `project=MOSS-550W` / `version=3.1.0`
-- **发布包**：固件包 `MOSS-550W-v3.1-moss-806cc4f.zip`、源码包 `MOSS-550W-v3.1-moss-source-806cc4f.zip`，已作为 `v3.1-moss` Release 附件发布在本仓库 Releases 页面；本地生成目录 `releases/` 不入库
+- **发布包**：固件包 `MOSS-550W-v3.1-moss-*.zip`、源码包 `MOSS-550W-v3.1-moss-source-*.zip`（文件名末尾为构建时的 commit 哈希，以 Release 页面实际附件为准），已作为 `v3.1-moss` Release 附件发布在本仓库 Releases 页面；本地生成目录 `releases/` 不入库
 - **发布包内含网页烧录器**：固件包 zip 除 5 个 bin + `manifest.json` + `FLASH.txt` + 文档外，还带 `web_flasher/` 目录（页面、启动脚本、本地固件缓存）。解压后双击 `web_flasher/start_flasher.bat`，用 Chrome / Edge 打开 `localhost:8765` 即可浏览器直烧，无需安装 ESP-IDF 或 Python 版 esptool；`web_flasher/firmware/` 已缓存同版本 5 个 bin（SHA256 与顶层一致），离线也能载入固件（烧录引擎仍需首次联网从 CDN 加载）
 - **本地 OTA**：`ota_host/update.json` 已同步指向 `MOSS-550W-3.1.0.bin`（SHA256 与包内一致）
 

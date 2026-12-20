@@ -43,8 +43,8 @@
 
 **[v3.1-moss 发布页](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss)**（2026-12-20，最新）
 
-- `MOSS-550W-v3.1-moss-806cc4f.zip`：可烧录固件包，含 5 个 bin、`manifest.json`（地址 + SHA256）、`FLASH.txt`，以及带本地固件缓存的网页烧录器 `web_flasher/`（解压双击 `start_flasher.bat` 即可浏览器直烧）；
-- `MOSS-550W-v3.1-moss-source-806cc4f.zip`：源码包（不含构建产物与逆向工具目录）。
+- `MOSS-550W-v3.1-moss-*.zip`（以 Release 页面实际附件为准）：可烧录固件包，含 5 个 bin、`manifest.json`（地址 + SHA256）、`FLASH.txt`，以及带本地固件缓存的网页烧录器 `web_flasher/`（解压双击 `start_flasher.bat` 即可浏览器直烧）；
+- `MOSS-550W-v3.1-moss-source-*.zip`：源码包（不含构建产物与逆向工具目录）。
 
 上一版 [v3.0-moss](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss)（2026-12-18）仍保留在 Releases 页面。不想自己编译可直接下载固件包，按包内 `FLASH.txt` 烧录。变更清单见 [发布说明](Release-Notes)。
 

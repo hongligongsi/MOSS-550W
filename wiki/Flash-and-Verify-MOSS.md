@@ -4,7 +4,7 @@
 
 ## 0. 固件产物位置
 
-**推荐**：从 [v3.1-moss Release](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss) 下载固件包 `MOSS-550W-v3.1-moss-806cc4f.zip`，包内已含 5 个 bin、`manifest.json`（地址 + SHA256）、可直接复制的 `FLASH.txt`，以及带本地固件缓存的网页烧录器 `web_flasher/`。（旧版 v3.0-moss 仍保留在 Releases 页面。）
+**推荐**：从 [v3.1-moss Release](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss) 下载固件包 `MOSS-550W-v3.1-moss-*.zip`（以 Release 页面实际附件为准），包内已含 5 个 bin、`manifest.json`（地址 + SHA256）、可直接复制的 `FLASH.txt`，以及带本地固件缓存的网页烧录器 `web_flasher/`。（旧版 v3.0-moss 仍保留在 Releases 页面。）
 
 本地编译产物在工程 `xiaozhi-esp32/build/`：
 
