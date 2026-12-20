@@ -119,6 +119,16 @@
   .hero .sub { margin-top: 12px; font-size: 15px; color: var(--ink-2); }
   .hero .hint { margin-top: 6px; font-size: 13px; color: var(--ink-3); }
 
+  /* ============ 运行环境警告条（预览面板 / file:// 时显示） ============ */
+  .notice {
+    display: none; max-width: var(--maxw); margin: 0 auto 18px; padding: 16px 18px;
+    background: var(--accent-soft); border: 1px solid var(--accent);
+    border-radius: var(--radius-sm); color: var(--ink); font-size: 13px; line-height: 1.7;
+  }
+  .notice b { color: var(--accent); }
+  .notice code { font-family: var(--mono); background: var(--surface-solid); padding: 2px 6px; border-radius: 4px; }
+  .notice .btn { margin-top: 10px; }
+
   /* ============ 步骤卡片 ============ */
   .steps { display: grid; gap: 14px; padding-bottom: 20px; }
   .card {
@@ -242,6 +252,13 @@
   <div class="sub">ESP32-S3 N16R8 · v3.1-moss · 5 个分区一次写入</div>
   <div class="hint">首次烧录 / 救砖 / 换分区表请用这里；后续升级用设备后台的 OTA</div>
 </header>
+
+<!-- 运行环境警告：预览面板 / iframe 里浏览器会禁止串口，必须独立窗口打开 -->
+<div class="notice" id="iframe-notice">
+  <b>当前页面运行在预览面板中，浏览器禁止访问串口，无法烧录。</b><br>
+  请在系统 Chrome / Edge 中单独打开 <code>http://localhost:8765/</code>（不是双击 HTML 文件，也不是预览面板）。
+  <div><button class="btn small" id="btn-open-new">在新窗口打开烧录器</button></div>
+</div>
 
 <main class="wrap">
 
@@ -369,6 +386,17 @@ const terminal = {
 
 // ---------- 步骤 1：环境检查 ----------
 function checkEnvironment() {
+  // 预览面板 / iframe 里 navigator.serial 可能存在，但调用会被 permissions policy 拒绝，
+  // 因此必须提前识别并拦截，否则用户只会看到晦涩的浏览器原生错误。
+  if (window.self !== window.top) {
+    $('iframe-notice').style.display = 'block';
+    setStatus('st-env', 'err', '预览面板禁止串口访问，请在独立 Chrome / Edge 窗口打开');
+    $('btn-connect').disabled = true;
+    $('btn-online').disabled = true;
+    $('label-local').style.pointerEvents = 'none';
+    $('label-local').style.opacity = '.38';
+    return false;
+  }
   const hasSerial = 'serial' in navigator;
   const secure = window.isSecureContext;
   const hasJsZip = typeof JSZip !== 'undefined';
@@ -422,8 +450,13 @@ async function connectPort() {
     $('btn-disconnect').disabled = false;
     $('btn-connect').textContent = '重新选择串口';
   } catch (err) {
-    setStatus('st-port', 'err', '连接失败：' + err.message + '（可尝试按住 BOOT + 点按 RST 后重试）');
-    appendLog('\n连接失败：' + err.message + '\n');
+    const msg = err.message || String(err);
+    if (/permissions policy|not allowed|denied/i.test(msg)) {
+      setStatus('st-port', 'err', '浏览器禁止此页面访问串口：请在独立 Chrome / Edge 窗口打开 localhost:8765，不要在预览面板或双击 HTML 文件');
+    } else {
+      setStatus('st-port', 'err', '连接失败：' + msg + '（可尝试按住 BOOT + 点按 RST 后重试）');
+    }
+    appendLog('\n连接失败：' + msg + '\n');
   } finally {
     state.busy = false;
     $('btn-connect').disabled = false;
@@ -533,7 +566,9 @@ async function loadOnline() {
     }
     await applyFirmware(manifest, files);
   } catch (err) {
-    setStatus('st-fw', 'err', '在线拉取失败：' + err.message + '（可改用本地文件模式）');
+    const msg = err.message || String(err);
+    // 预览面板 / 受限网络里 fetch 会被拦，明确提示用户改用本地文件模式
+    setStatus('st-fw', 'err', '在线拉取失败：' + msg + '（可能是网络无法访问 GitHub，或页面运行在受限预览环境；请改用本地文件模式）');
   } finally {
     state.busy = false;
     $('btn-online').disabled = false;
@@ -620,6 +655,12 @@ $('btn-disconnect').onclick = disconnectPort;
 $('btn-online').onclick = loadOnline;
 $('btn-flash').onclick = flashFirmware;
 $('local-files').onchange = (e) => { loadLocal(e.target.files); e.target.value = ''; };
+
+// 预览面板里提供「在新窗口打开」按钮；file:// 下回退到 localhost 地址
+$('btn-open-new').onclick = () => {
+  const target = location.protocol === 'file:' ? 'http://localhost:8765/' : location.href;
+  window.open(target, '_blank');
+};
 
 // 页面加载即检查环境
 checkEnvironment();
