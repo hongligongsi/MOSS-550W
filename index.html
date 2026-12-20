@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>MOSS 550W · 复刻中枢看板</title>
 <!--
-  流浪地球 550W（MOSS）小智 AI 生态中枢 · V3.0 复刻看板
+  流浪地球 550W（MOSS）小智 AI 生态中枢 · V3.1 复刻看板（固件 3.1.0 / Release v3.0-moss）
   - 纯静态单文件，数据内嵌，进度与采购勾选状态保存到浏览器 localStorage
   - 设计遵循 Apple HIG：清晰 / 顺从 / 深度，系统字体，克制动效，深浅色自适应
 -->
@@ -103,20 +103,28 @@
     width: 720px; height: 460px; pointer-events: none;
     background: radial-gradient(ellipse, var(--accent-soft) 0%, transparent 68%);
   }
-  .hero .lens-big {
-    width: 74px; height: 74px; border-radius: 50%; margin: 0 auto 26px; position: relative;
-    background: radial-gradient(circle at 38% 30%, #ff9b8c 0%, var(--accent) 40%, #6e0d04 100%);
-    box-shadow: 0 12px 40px rgba(255,69,58,.32), inset 0 0 10px rgba(0,0,0,.5);
-    animation: pulse 3.2s ease-in-out infinite;
+  /* 主 Logo：assets/MOSS_Minimal.png 自带深底，按「屏幕」呈现，浅/深色页面都清晰 */
+  .hero-logo {
+    width: 240px; height: 140px; margin: 0 auto 24px; display: block;
+    border-radius: 18px; overflow: hidden; background: #0b0b0d;
+    border: 1px solid rgba(255,255,255,.10);
+    box-shadow: 0 12px 40px rgba(0,0,0,.18), inset 0 0 0 1px rgba(0,0,0,.4);
   }
-  .hero .lens-big::after {
-    content: ""; position: absolute; inset: 13px; border-radius: 50%;
-    border: 1px solid rgba(255,255,255,.35); box-shadow: inset 0 0 14px rgba(0,0,0,.45);
-  }
+  .hero-logo img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 52%; display: block; }
   .hero h1 { font-size: clamp(34px, 6vw, 60px); letter-spacing: -.03em; line-height: 1.1; }
   .hero h1 span { color: var(--accent); }
   .hero .tagline { margin-top: 14px; font-size: clamp(17px, 2.4vw, 21px); color: var(--ink-2); font-weight: 500; }
   .hero .quote { margin-top: 22px; font-size: 14px; color: var(--ink-3); font-style: italic; }
+  /* V3.1 功能亮点胶囊 */
+  .feature-chips { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
+  .feature-chips span {
+    font-size: 12px; color: var(--ink-2); background: var(--surface);
+    border: 1px solid var(--separator); border-radius: 999px; padding: 6px 12px;
+  }
+  /* Hero 主行动：Release 下载 / 进度看板 */
+  .hero-actions { display: flex; justify-content: center; gap: 10px; margin-top: 26px; flex-wrap: wrap; }
+  .hero-actions .btn { min-height: 44px; padding: 0 22px; display: inline-flex; align-items: center; }
+  .hero-actions .btn.ghost { background: var(--surface); border: 1px solid var(--separator); }
 
   /* ============ 数据条 ============ */
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 48px; }
@@ -255,17 +263,25 @@
 
 <!-- Hero -->
 <header class="hero wrap">
-  <div class="lens-big"></div>
-  <div class="eyebrow">流浪地球 · 小智 AI 生态中枢 · V3.0</div>
+  <div class="hero-logo"><img src="assets/MOSS_Minimal.png" alt="MOSS 550W 主 Logo" /></div>
+  <div class="eyebrow">流浪地球 · 小智 AI 生态中枢 · V3.1</div>
   <h1>550W <span>MOSS</span></h1>
   <div class="tagline">"让智能服务于人"</div>
   <div class="quote">AI 识物 · 局域网图传 · 电脑控制 · HA 智能家居 · 双自由度姿态</div>
+  <div class="feature-chips">
+    <span>HUD 状态后台</span><span>天眼 MJPEG 推流</span>
+    <span>本地 OTA 升级</span><span>恢复出厂 / 安全回滚</span>
+  </div>
+  <div class="hero-actions">
+    <a class="btn" href="https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss" target="_blank" rel="noopener">下载固件包 v3.0-moss</a>
+    <a class="btn ghost" href="#board">查看复刻进度</a>
+  </div>
 
   <div class="stats">
     <div class="stat"><div class="num">ESP32<small>-S3</small></div><div class="label">主控 · 16M Flash / 8M PSRAM</div></div>
     <div class="stat"><div class="num">¥180<small> 起</small></div><div class="label">复刻成本（元器件）</div></div>
     <div class="stat"><div class="num">12.1<small> h</small></div><div class="label">外壳打印 · 6 盘</div></div>
-    <div class="stat"><div class="num">V2.1</div><div class="label">当前固件版本</div></div>
+    <div class="stat"><div class="num">3.1.0</div><div class="label">固件版本 · Release v3.0-moss</div></div>
   </div>
 </header>
 
@@ -348,6 +364,8 @@
   <h2>资料索引</h2>
   <p class="sub">所有官方开源与教程入口，一并汇总。复刻群：646681797 / 1035161350，口令 8083267A。</p>
   <div class="links">
+    <a class="link" href="https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss" target="_blank" rel="noopener">
+      <span class="li-icon">⬇️</span><span><div class="li-title">固件发布 · GitHub Release</div><div class="li-sub">v3.0-moss · 可烧录固件包 + 源码包</div></span></a>
     <a class="link" href="https://oshwhub.com/zk272761180/v30-wandering-earth-moss550w-xia" target="_blank" rel="noopener">
       <span class="li-icon">🔌</span><span><div class="li-title">硬件开源 · 立创</div><div class="li-sub">原理图 / PCB / 设计说明</div></span></a>
     <a class="link" href="https://makerworld.com.cn/zh/@zk272761180" target="_blank" rel="noopener">
@@ -380,12 +398,13 @@
     <details><summary>能买二手成品板吗？</summary><p>不能。设备内置激活机制绑定，二手板无法正常使用，作者已明确提示。</p></details>
     <details><summary>必须买 18650 电池吗？</summary><p>不必。3.7V、PH2.0-2P、负载 2A+ 的锂电池包均可，建议 3500mAh 以上；18650 只是有现成卡扣。</p></details>
     <details><summary>激活码怎么获取？</summary><p>加入复刻 QQ 群（646681797 / 1035161350，口令 8083267A），按群提示发言即可无偿获取，码动态更新。</p></details>
+    <details><summary>OTA 升级前为什么要先有线烧录一次？</summary><p>现网 V2.1 固件没有 OTA 旁路通道，新版镜像的工程名为 MOSS-550W、版本为 3.1.0。请先用 Release 包按 <b>FLASH.txt</b> 有线烧录一次；之后即可在 Web 后台或本地 OTA 页升级，强制推送可带 <b>X-OTA-Force: 1</b> 头跳过版本比较，升级失败会自动回滚。</p></details>
   </div>
 </section>
 
 <footer>
   数据整理自作者「大道至简」开源资料 · 项目协议 CC BY-NC-ND 3.0 · 仅供学习交流<br>
-  进度与勾选仅保存在你本机浏览器 · 完整攻略见 <b>550W复刻完全攻略.md</b>
+  固件 v3.1.0 · Release v3.0-moss · 进度与勾选仅保存在你本机浏览器 · 完整攻略见 <b>550W复刻完全攻略.md</b>
 </footer>
 
 <script>
