@@ -4,7 +4,7 @@
 
 ## 0. 固件产物位置
 
-**推荐**：从 [v3.1-moss Release](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss) 下载固件包 `MOSS-550W-v3.1-moss-de32b56.zip`，包内已含 5 个 bin、`manifest.json`（地址 + SHA256）和可直接复制的 `FLASH.txt`。（旧版 v3.0-moss 仍保留在 Releases 页面。）
+**推荐**：从 [v3.1-moss Release](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss) 下载固件包 `MOSS-550W-v3.1-moss-806cc4f.zip`，包内已含 5 个 bin、`manifest.json`（地址 + SHA256）、可直接复制的 `FLASH.txt`，以及带本地固件缓存的网页烧录器 `web_flasher/`。（旧版 v3.0-moss 仍保留在 Releases 页面。）
 
 本地编译产物在工程 `xiaozhi-esp32/build/`：
 
@@ -34,8 +34,8 @@
 **启动方式**
 
 1. 从 [v3.1-moss Release](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss) 下载固件包并解压；
-2. 进入解包目录的 `web_flasher/`，双击 `start_flasher.bat`（需要本机装有 Python 3）；它会启动 `http://localhost:8765/` 并自动打开浏览器；
-3. 仓库内也可直接运行 `web_flasher/start_flasher.bat`；在线入口部署后为 `https://hongligongsi.github.io/MOSS-550W/web_flasher/`。
+2. 进入解包目录的 `web_flasher/`，双击 `start_flasher.bat`（需要本机装有 Python 3）；它会启动 `http://localhost:8765/` 并自动打开浏览器。发布包内已自带 `web_flasher/firmware/`（同版本 5 个 bin，SHA256 与顶层固件一致），换台电脑解压即可离线载入固件；
+3. 仓库内也可直接运行 `web_flasher/start_flasher.bat`（需先有 `releases/` 发布包供自动同步）；在线入口部署后为 `https://hongligongsi.github.io/MOSS-550W/web_flasher/`。
 
 **页面五步**
 
