@@ -108,10 +108,14 @@ $OtaHostDir = Join-Path $RepoRoot 'ota_host'
 $BuiltApp = Join-Path $BuildDir 'xiaozhi.bin'
 if (-not (Test-Path $BuiltApp)) { throw "缺少应用固件：$BuiltApp" }
 $image = [System.IO.File]::ReadAllBytes($BuiltApp)
+# ESP app desc 固定位于镜像头偏移 32：magic 小端 32 54 CD AB，随后 version(32B) / project(32B)。
+# 注意：PowerShell 5.1 会把 0xABCD5432 解析为负 Int32，与 ToUInt32 的正数永不相符，
+# 因此统一用十六进制字符串比对，避免整数字面量陷阱。
 $descOffset = 32
-if ($image.Length -lt ($descOffset + 80) -or $image[0] -ne 0xE9 -or
-    [BitConverter]::ToUInt32($image, $descOffset) -ne 0xABCD5432) {
-    throw 'xiaozhi.bin 不是有效的 ESP 应用镜像'
+$magicBytes = $image[$descOffset..($descOffset + 3)]
+$magicHex = -join ($magicBytes | ForEach-Object { $_.ToString('x2') })
+if ($image.Length -lt ($descOffset + 80) -or $image[0] -ne 0xE9 -or $magicHex -ne '3254cdab') {
+    throw "xiaozhi.bin 不是有效的 ESP 应用镜像（magic=$magicHex）"
 }
 $imageVersion = [System.Text.Encoding]::ASCII.GetString($image, $descOffset + 16, 32).Trim([char[]]@(0))
 $imageProject = [System.Text.Encoding]::ASCII.GetString($image, $descOffset + 48, 32).Trim([char[]]@(0))

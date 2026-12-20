@@ -6,14 +6,14 @@
 - OTA 写入统一使用共享校验会话，校验 `MOSS-550W` 镜像名、版本和分区容量。
 - `release_build.ps1` 默认使用 `MOSS-550W` 镜像名与 `3.1.0` 版本，可通过 `-FwVersion` 指定新版本。
 - OTA 助手默认固件路径修正，并支持 SHA256 与强制同版/降级选项。
+- 修复 `release_build.ps1` 镜像头校验：PowerShell 5.1 把 `0xABCD5432` 解析为负 Int32，与 `ToUInt32` 的正数永不相符，导致打包阶段误报「不是有效的 ESP 应用镜像」；改为十六进制字符串比对。
 
-以上为当前工作区待验证的改动，不代表已发布固件或已完成真机验证。
-
-- **版本**：v3.0-moss（2026-12-18 构建）
-- **代码提交**：以 `f23e817` 为基准（`fix(build): IDF v6 无 nvs_erase_namespace，改用 nvs_erase_all`）
+- **版本**：v3.1-moss（2026-12-20 构建，基于 v3.0-moss 的全部后续改动重新打包）
+- **代码提交**：以 `de32b56` 为基准（含 `e45a25d` 镜像工程名 `MOSS-550W` + 版本 `3.1.0` + `X-OTA-Force` 旁路、后台排版优化、主 Logo 与项目看板更新）
 - **编译环境**：ESP-IDF v6.1.1 / ESP32-S3 / 分区表 `partitions/v2/16m_550w.csv`
-- **产物**：`xiaozhi.bin` = 0x4461E0（4,481,504 字节），app 分区剩余 28%
-- **发布包**：固件包 `MOSS-550W-v3.0-moss-f23e817.zip`（4.59 MB）、源码包 `MOSS-550W-v3.0-moss-source-f23e817.zip`（23.3 MB），已作为 `v3.0-moss` Release 附件发布在本仓库 Releases 页面；本地生成目录 `releases/` 不入库
+- **产物**：`xiaozhi.bin` = 0x449030（4,493,360 字节），app 分区剩余 28%；镜像头已核验 `project=MOSS-550W` / `version=3.1.0`
+- **发布包**：固件包 `MOSS-550W-v3.1-moss-de32b56.zip`（4.60 MB）、源码包 `MOSS-550W-v3.1-moss-source-de32b56.zip`（35.7 MB），已作为 `v3.1-moss` Release 附件发布在本仓库 Releases 页面；本地生成目录 `releases/` 不入库
+- **本地 OTA**：`ota_host/update.json` 已同步指向 `MOSS-550W-3.1.0.bin`（SHA256 与包内一致）
 
 ## 本次发布包含
 

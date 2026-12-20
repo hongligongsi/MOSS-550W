@@ -4,19 +4,19 @@
 
 ## 0. 固件产物位置
 
-**推荐**：从 [v3.0-moss Release](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss) 下载固件包 `MOSS-550W-v3.0-moss-f23e817.zip`，包内已含 5 个 bin、`manifest.json`（地址 + SHA256）和可直接复制的 `FLASH.txt`。
+**推荐**：从 [v3.1-moss Release](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss) 下载固件包 `MOSS-550W-v3.1-moss-de32b56.zip`，包内已含 5 个 bin、`manifest.json`（地址 + SHA256）和可直接复制的 `FLASH.txt`。（旧版 v3.0-moss 仍保留在 Releases 页面。）
 
 本地编译产物在工程 `xiaozhi-esp32/build/`：
 
-| 文件 | v3.0-moss 大小 | 烧录地址 |
+| 文件 | v3.1-moss 大小 | 烧录地址 |
 |---|---|---|
 | `bootloader/bootloader.bin` | 由构建决定 | `0x0` |
 | `partition_table/partition-table.bin` | 由构建决定 | `0x8000` |
 | `ota_data_initial.bin` | 由构建决定 | `0xd000` |
-| `xiaozhi.bin` | 4,481,504 B（0x4461E0） | `0x20000` |
-| `generated_assets.bin` | 由构建决定 | `0xc00000` |
+| `xiaozhi.bin` | 4,493,360 B（0x449030） | `0x20000` |
+| `generated_assets.bin` | 2,951,602 B | `0xc00000` |
 
-> 上表 app 大小为 2026-12-18 v3.0-moss 构建（ESP-IDF v6.1.1、`partitions/v2/16m_550w.csv`、含 esp-dl 人形追踪）。**以发布包 `FLASH.txt` 或本地 `build/flash_args` 为准**；只手工烧 `xiaozhi.bin` 到旧地址或沿用旧分区表会启动失败。首次烧录或改过分区表时先 `idf.py erase_flash`。
+> 上表 app 大小为 2026-12-20 v3.1-moss 构建（ESP-IDF v6.1.1、`partitions/v2/16m_550w.csv`、含 esp-dl 人形追踪；镜像头 `MOSS-550W` / `3.1.0`）。**以发布包 `FLASH.txt` 或本地 `build/flash_args` 为准**；只手工烧 `xiaozhi.bin` 到旧地址或沿用旧分区表会启动失败。首次烧录或改过分区表时先 `idf.py erase_flash`。
 
 `generated_assets.bin` 内含 `srmodels.bin`（mn7_cn 语音模型，约 2.6MB）和 `index.json`（唤醒词配置：`mo si` → MOSS）。**这个文件必须一起烧录**，否则 MultiNet 引擎找不到模型，MOSS 唤醒词不会生效。
 

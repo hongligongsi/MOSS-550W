@@ -26,7 +26,7 @@ MOSS 人格配置在小智云端智能体中，不在 ESP32 固件里。本地�
 
 ### 有编译好的固件可以直接烧吗？
 
-有。[v3.0-moss 发布页](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss)提供可烧录固件包（5 个 bin + `manifest.json` + `FLASH.txt`）和源码包。下载固件包解压后按 `FLASH.txt` 里的命令烧录即可，无需自己搭建 IDF 环境。
+有。[v3.1-moss 发布页](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss)提供可烧录固件包（5 个 bin + `manifest.json` + `FLASH.txt`）和源码包。下载固件包解压后按 `FLASH.txt` 里的命令烧录即可，无需自己搭建 IDF 环境。
 
 ## 编译
 

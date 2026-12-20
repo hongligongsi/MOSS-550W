@@ -41,7 +41,7 @@
 <div class="meta">
   <div>启动托管页：在 <code>ota_host/</code> 目录运行 <code>python -m http.server 8080</code></div>
   <div>小智 OTA 接口参考：<code>POST https://api.tenclass.net/xiaozhi/ota/</code>，本地 HTTP OTA 需自行改固件拉取 URL</div>
-  <div>ESP32 HTTP OTA 示例：<code>ESPhttpUpdate.update("http://你的IP:8080/ESP_550W_xiaozhiAI_bin_V2.1_OTA.bin")</code></div>
+  <div>ESP32 HTTP OTA 示例：<code>ESPhttpUpdate.update("http://你的IP:8080/MOSS-550W-3.1.0.bin")</code>（具体文件名以 <code>/update.json</code> 的 <code>url</code> 字段为准）</div>
   <div>或 WebUpdate 访问设备端 <code>/upload</code> 路由（固件内嵌官方 OTA 页面）</div>
 </div>
 

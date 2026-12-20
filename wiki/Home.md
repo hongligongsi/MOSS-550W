@@ -41,12 +41,12 @@
 
 预编译固件包与源码包已发布在 GitHub Releases：
 
-**[v3.0-moss 发布页](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss)**（2026-12-18）
+**[v3.1-moss 发布页](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss)**（2026-12-20，最新）
 
-- `MOSS-550W-v3.0-moss-f23e817.zip`：可烧录固件包，含 5 个 bin、`manifest.json`（地址 + SHA256）与 `FLASH.txt`；
-- `MOSS-550W-v3.0-moss-source-f23e817.zip`：源码包（不含构建产物与逆向工具目录）。
+- `MOSS-550W-v3.1-moss-de32b56.zip`：可烧录固件包，含 5 个 bin、`manifest.json`（地址 + SHA256）与 `FLASH.txt`；
+- `MOSS-550W-v3.1-moss-source-de32b56.zip`：源码包（不含构建产物与逆向工具目录）。
 
-不想自己编译可直接下载固件包，按包内 `FLASH.txt` 烧录。变更清单见 [发布说明](Release-Notes)。
+上一版 [v3.0-moss](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss)（2026-12-18）仍保留在 Releases 页面。不想自己编译可直接下载固件包，按包内 `FLASH.txt` 烧录。变更清单见 [发布说明](Release-Notes)。
 
 ## 系统分层
 
@@ -80,7 +80,7 @@
 | HUD 仪表（电量 / Wi-Fi 雷达 / 双轴罗盘 / 运行·内存） | 完成 |
 | 恢复出厂设置 | 完成（白名单清 NVS，保留配网与云端绑定） |
 | 激活服务端交互 | 客户端骨架 |
-| ESP-IDF v6.1.1 完整构建 | ✅ 通过，已发布 v3.0-moss 固件包 |
+| ESP-IDF v6.1.1 完整构建 | ✅ 通过，已发布 v3.1-moss 固件包 |
 | 真机验证 | 早期版本已实测启动；最新 UI/HUD 改动待烧录验证 |
 
 ## 许可

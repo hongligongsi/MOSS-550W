@@ -17,7 +17,7 @@
 
 ## 2. 获取代码或固件
 
-**只想烧录、不改代码**：直接下载 [v3.0-moss 发布包](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss)，用固件包里的 `FLASH.txt` 命令烧录即可，跳过第 3～5 步。
+**只想烧录、不改代码**：直接下载 [v3.1-moss 发布包](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss)，用固件包里的 `FLASH.txt` 命令烧录即可，跳过第 3～5 步。
 
 **想自己编译**：
 
@@ -85,7 +85,7 @@ Xiaozhi Assistant -> Board Type -> Esp 550W (MOSS 流浪地球)
 idf.py -p COM5 flash monitor
 ```
 
-将 `COM5` 替换为实际串口。首次烧录建议使用 [发布页](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss) 的完整固件包（含 bootloader、分区表与 `generated_assets.bin`），或本地 `idf.py flash` 一次性烧全部 5 个产物。只烧 `xiaozhi.bin` 而沿用旧分区表会启动失败。详见 [烧录与验证](Flash-and-Verify-MOSS)。
+将 `COM5` 替换为实际串口。首次烧录建议使用 [发布页](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss) 的完整固件包（含 bootloader、分区表与 `generated_assets.bin`），或本地 `idf.py flash` 一次性烧全部 5 个产物。只烧 `xiaozhi.bin` 而沿用旧分区表会启动失败。详见 [烧录与验证](Flash-and-Verify-MOSS)。
 
 ## 7. 配网与访问后台
 
