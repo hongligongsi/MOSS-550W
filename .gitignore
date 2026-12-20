@@ -27,6 +27,9 @@ __pycache__/
 # ===== 本地 OTA 托管目录：固件二进制不入库，只保留清单与页面 =====
 /ota_host/*.bin
 
+# ===== 网页烧录器本地固件缓存（由 prepare_firmware.py 从 releases/ 同步，不入库）=====
+/web_flasher/firmware/
+
 # ===== 上游 xiaozhi-esp32 源码树（本地编译用，800MB，不入库）=====
 /xiaozhi-esp32/
 

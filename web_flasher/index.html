@@ -288,11 +288,11 @@
     <section class="card" id="card-fw">
       <div class="card-head"><span class="badge">3</span><h2>载入固件并校验</h2></div>
       <div class="desc">
-        在线模式自动拉取最新 Release 固件包；本地模式请选择发布包解压后的
-        <code>manifest.json</code> 和 5 个 bin。两种方式都会逐文件校验 SHA256，不匹配就拒绝烧录。
+        优先从烧录器自带的 <code>firmware/</code> 目录载入（无需外网、无需 GitHub）；本地缺失时自动回退到 GitHub Release。
+        也可手动选择发布包解压后的 <code>manifest.json</code> 和 5 个 bin。所有方式都会逐文件校验 SHA256，不匹配就拒绝烧录。
       </div>
       <div class="row">
-        <button class="btn" id="btn-online" disabled>从 GitHub 拉取最新版</button>
+        <button class="btn" id="btn-online" disabled>载入固件（本地优先）</button>
         <label class="btn secondary" for="local-files" id="label-local" style="pointer-events:none;opacity:.38">选择本地固件文件</label>
         <input class="field" type="file" id="local-files" multiple accept=".bin,.json" style="display:none" />
       </div>
@@ -532,14 +532,38 @@ async function applyFirmware(manifest, files) {
   $('btn-flash').disabled = false;
 }
 
-// ---------- 步骤 3a：在线模式——拉取 GitHub 最新 Release 的固件 zip ----------
+// ---------- 步骤 3a：载入固件（三级回退）----------
+// 优先级：① 本地服务器 firmware/ 目录（无需外网）→ ② GitHub Release → ③ 手动选文件
+// 设计说明：本地目录由 start_flasher.bat 从 releases/ 自动同步，因此在离线/受限网络下
+//           点同一个按钮就能工作；GitHub 仅作为兜底，避免国内网络访问失败导致完全不可用。
 async function loadOnline() {
   if (state.busy) return;
   state.busy = true;
   $('btn-online').disabled = true;
-  setStatus('st-fw', '', '正在查询最新 Release…');
+
+  // ① 先试本地服务器 firmware/ 目录——同源请求，不受外网与 GitHub 可达性影响
   try {
-    // GitHub API 允许跨域；只取固件包，排除源码包
+    setStatus('st-fw', '', '正在读取本地 firmware/ 目录…');
+    const res = await fetch('./firmware/manifest.json', { cache: 'no-store' });
+    if (!res.ok) throw new Error('本地 firmware/manifest.json 返回 HTTP ' + res.status);
+    const manifest = await res.json();
+    const files = {};
+    for (const entry of manifest.files) {
+      const r = await fetch('./firmware/' + encodeURIComponent(entry.file), { cache: 'no-store' });
+      if (!r.ok) throw new Error('缺少本地固件文件 ' + entry.file);
+      files[entry.file] = await r.arrayBuffer();
+    }
+    await applyFirmware(manifest, files);
+    appendLog('>>> 固件来源：本地 firmware/ 目录（无需外网）\n');
+    return;
+  } catch (localErr) {
+    // 本地目录不存在或文件不全，继续走 GitHub 兜底
+    appendLog('>>> 本地 firmware/ 不可用：' + (localErr.message || localErr) + '，尝试 GitHub…\n');
+  }
+
+  // ② 回退：GitHub 最新 Release 的固件 zip
+  try {
+    setStatus('st-fw', '', '正在查询最新 Release…');
     const api = 'https://api.github.com/repos/hongligongsi/MOSS-550W/releases/latest';
     const res = await fetch(api);
     if (!res.ok) throw new Error('GitHub API 返回 HTTP ' + res.status);
@@ -565,10 +589,11 @@ async function loadOnline() {
       files[entry.file] = await zf.async('arraybuffer');
     }
     await applyFirmware(manifest, files);
+    appendLog('>>> 固件来源：GitHub Release 在线拉取\n');
   } catch (err) {
     const msg = err.message || String(err);
-    // 预览面板 / 受限网络里 fetch 会被拦，明确提示用户改用本地文件模式
-    setStatus('st-fw', 'err', '在线拉取失败：' + msg + '（可能是网络无法访问 GitHub，或页面运行在受限预览环境；请改用本地文件模式）');
+    // 两条自动路径都失败：明确引导用户用第 ③ 条手动路径
+    setStatus('st-fw', 'err', '自动载入失败：' + msg + '。请点「选择本地固件文件」，手动选发布包解压后的 manifest.json + 5 个 bin');
   } finally {
     state.busy = false;
     $('btn-online').disabled = false;

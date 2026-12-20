@@ -19,6 +19,9 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
+rem 同步 releases/ 里的最新固件到 firmware/，让「载入固件」无需外网
+python prepare_firmware.py
+
 rem 延迟约 2 秒再打开浏览器，给本地服务留出启动时间
 start "" /min cmd /c "ping -n 2 127.0.0.1 >nul & start "" http://localhost:8765/"
 
