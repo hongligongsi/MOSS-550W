@@ -17,9 +17,11 @@
   依赖：esptool-js 从 unpkg 固定版本加载；JSZip 从 cdnjs 加载，用于解压
         GitHub Release 的固件 zip。首次使用需要联网，之后浏览器会缓存。
 
-  固件来源（双模式）：
-        1. 在线：拉取 GitHub 最新 Release 的固件 zip，自动解压并按 manifest 校验；
-        2. 本地：手动选择发布包解压后的 manifest.json + 5 个 bin，完全离线校验。
+  固件来源（三级）：
+        1. 本地：读取页面自带的 firmware/ 目录（start_flasher.bat 启动时自动同步），离线可用；
+        2. 在线：拉取 GitHub 最新 Release 的固件 zip，自动解压并按 manifest 校验；
+        3. 手动：选择本地固件文件——直接选发布包 zip（页面内解包，免解压），
+           或多选 manifest.json + 5 个 bin，完全离线校验。
 
   设计：遵循 Apple HIG——系统字体、清晰层级、克制动效、深浅色自适应、
         44px 触控目标。MOSS 红只用于主按钮与关键状态，不滥用。
@@ -289,12 +291,14 @@
       <div class="card-head"><span class="badge">3</span><h2>载入固件并校验</h2></div>
       <div class="desc">
         优先从烧录器自带的 <code>firmware/</code> 目录载入（无需外网、无需 GitHub）；本地缺失时自动回退到 GitHub Release。
-        也可手动选择发布包解压后的 <code>manifest.json</code> 和 5 个 bin。所有方式都会逐文件校验 SHA256，不匹配就拒绝烧录。
+        也可手动选择固件：<b>直接选发布包 <code>.zip</code>（无需解压）</b>，或解压后的 <code>manifest.json</code> + 5 个 bin。
+        所有方式都逐文件校验 SHA256，不匹配就拒绝烧录。没有固件包可先
+        <a href="https://github.com/hongligongsi/MOSS-550W/releases/latest" target="_blank" rel="noopener">从 Release 下载</a>。
       </div>
       <div class="row">
         <button class="btn" id="btn-online" disabled>载入固件（本地优先）</button>
         <label class="btn secondary" for="local-files" id="label-local" style="pointer-events:none;opacity:.38">选择本地固件文件</label>
-        <input class="field" type="file" id="local-files" multiple accept=".bin,.json" style="display:none" />
+        <input class="field" type="file" id="local-files" multiple accept=".bin,.json,.zip" style="display:none" />
       </div>
       <div class="meta-line" id="fw-meta">未载入固件</div>
       <table id="fw-table" style="display:none">
@@ -404,22 +408,32 @@ function checkEnvironment() {
     setStatus('st-env', 'err', '当前浏览器不支持 Web Serial，请使用 Chrome 或 Edge 89+');
     return false;
   }
-  if (!secure) {
-    setStatus('st-env', 'err', '页面不是安全上下文，请用 localhost 或 HTTPS 打开（不要用 file:// 或直接双击）');
+  // file:// 也算安全上下文，SHA256 / 手动选文件可用；但浏览器禁止 fetch 本地目录，
+  // 「载入固件（本地优先）」必然 Failed to fetch —— 提前禁用它并指路，避免撞墙后才报错
+  const isFileProto = location.protocol === 'file:';
+  if (!secure && !isFileProto) {
+    setStatus('st-env', 'err', '页面不是安全上下文，请用 localhost 或 HTTPS 打开');
     return false;
   }
   if (!ESPLoader || !Transport) {
     setStatus('st-env', 'err', '烧录引擎未加载，请检查网络后刷新页面');
     return false;
   }
-  if (!hasJsZip) {
-    setStatus('st-env', 'warn', 'JSZip 未加载：在线拉取不可用，但仍可用本地文件模式烧录');
-  }
-  setStatus('st-env', 'ok', '环境正常：Web Serial 可用，烧录引擎已就绪');
   $('btn-connect').disabled = false;
-  $('btn-online').disabled = !hasJsZip;
   $('label-local').style.pointerEvents = 'auto';
   $('label-local').style.opacity = '1';
+  if (!hasJsZip) {
+    // JSZip 走 CDN，离线/被墙时不可用：zip 解包与 GitHub 在线拉取都做不了，但散文件仍可手动选
+    setStatus('st-env', 'warn', 'JSZip 未加载（CDN 不可达）：请解压固件包后手动多选 manifest.json + 5 个 bin');
+    $('btn-online').disabled = true;
+  } else if (isFileProto) {
+    // file:// 下 fetch('./firmware/…') 必然 Failed to fetch —— 禁用自动按钮，给出可执行的两条路
+    setStatus('st-env', 'warn', '当前是双击 HTML（file://）打开：自动载入不可用。请运行 start_flasher.bat 改用本地服务，或点「选择本地固件文件」手动载入（支持直接选 zip）');
+    $('btn-online').disabled = true;
+  } else {
+    setStatus('st-env', 'ok', '环境正常：Web Serial 可用，烧录引擎已就绪');
+    $('btn-online').disabled = false;
+  }
   return true;
 }
 
@@ -536,6 +550,12 @@ async function applyFirmware(manifest, files) {
 // 优先级：① 本地服务器 firmware/ 目录（无需外网）→ ② GitHub Release → ③ 手动选文件
 // 设计说明：本地目录由 start_flasher.bat 从 releases/ 自动同步，因此在离线/受限网络下
 //           点同一个按钮就能工作；GitHub 仅作为兜底，避免国内网络访问失败导致完全不可用。
+
+// 发布包 zip 里兼容两种布局：文件平铺在 zip 根目录，或放在 web_flasher/firmware/ 子目录
+function zipLookup(zip, name) {
+  return zip.files[name] || zip.files['web_flasher/firmware/' + name] || null;
+}
+
 async function loadOnline() {
   if (state.busy) return;
   state.busy = true;
@@ -578,13 +598,13 @@ async function loadOnline() {
     });
     const zip = await JSZip.loadAsync(blob);
 
-    // 发布包 zip 里是平铺的 5 个 bin + manifest.json
-    const manifestFile = zip.file('manifest.json');
+    // 发布包 zip 里是平铺的 5 个 bin + manifest.json（也兼容 web_flasher/firmware/ 子目录布局）
+    const manifestFile = zipLookup(zip, 'manifest.json');
     if (!manifestFile) throw new Error('固件包内缺少 manifest.json');
     const manifest = JSON.parse(await manifestFile.async('string'));
     const files = {};
     for (const entry of manifest.files) {
-      const zf = zip.file(entry.file);
+      const zf = zipLookup(zip, entry.file);
       if (!zf) throw new Error('固件包内缺少 ' + entry.file);
       files[entry.file] = await zf.async('arraybuffer');
     }
@@ -592,24 +612,54 @@ async function loadOnline() {
     appendLog('>>> 固件来源：GitHub Release 在线拉取\n');
   } catch (err) {
     const msg = err.message || String(err);
-    // 两条自动路径都失败：明确引导用户用第 ③ 条手动路径
-    setStatus('st-fw', 'err', '自动载入失败：' + msg + '。请点「选择本地固件文件」，手动选发布包解压后的 manifest.json + 5 个 bin');
+    // 两条自动路径都失败：按运行场景给出可执行的下一步，而不是只抛浏览器原生错误
+    let guide = '请点「选择本地固件文件」：直接选发布包 zip（无需解压），或选 manifest.json + 5 个 bin';
+    if (location.protocol === 'file:') {
+      guide = '当前是双击 HTML（file://）打开，浏览器禁止读取同目录固件。'
+        + '请运行 web_flasher\\start_flasher.bat 启动本地服务后点「载入固件」，'
+        + '或点「选择本地固件文件」手动选 zip / manifest.json + 5 个 bin';
+    } else if (location.host.indexOf('github.io') !== -1) {
+      guide = '在线版不带固件缓存且 GitHub 拉取失败（多为网络原因）。'
+        + '请到 Release 页下载固件包 zip，再点「选择本地固件文件」直接选中它';
+    }
+    setStatus('st-fw', 'err', '自动载入失败：' + msg + '。' + guide);
   } finally {
     state.busy = false;
     $('btn-online').disabled = false;
   }
 }
 
-// ---------- 步骤 3b：本地模式——用户选择 manifest.json + 5 个 bin ----------
+// ---------- 步骤 3b：本地模式——选发布包 zip（免解压）或 manifest.json + 5 个 bin ----------
 async function loadLocal(fileList) {
   const picked = Array.from(fileList);
-  const manifestFile = picked.find(f => f.name.toLowerCase() === 'manifest.json');
-  if (!manifestFile) {
-    setStatus('st-fw', 'err', '请把 manifest.json 也一起选中（按住 Ctrl / Cmd 多选）');
-    return;
-  }
   setStatus('st-fw', '', '正在校验本地文件…');
   try {
+    // 情况 A：直接选了发布包 zip —— 页面内用 JSZip 解包，免去手动解压、逐个多选
+    const zipFile = picked.find(f => /\.zip$/i.test(f.name));
+    if (zipFile) {
+      if (typeof JSZip === 'undefined') {
+        throw new Error('JSZip 未加载（CDN 不可达），无法读 zip；请解压后多选 manifest.json + 5 个 bin');
+      }
+      const zip = await JSZip.loadAsync(await zipFile.arrayBuffer());
+      const manifestFile = zipLookup(zip, 'manifest.json');
+      if (!manifestFile) throw new Error('zip 内未找到 manifest.json');
+      const manifest = JSON.parse(await manifestFile.async('string'));
+      const files = {};
+      for (const entry of manifest.files) {
+        const zf = zipLookup(zip, entry.file);
+        if (!zf) throw new Error('zip 内缺少 ' + entry.file);
+        files[entry.file] = await zf.async('arraybuffer');
+      }
+      await applyFirmware(manifest, files);
+      appendLog('>>> 固件来源：本地 zip（' + zipFile.name + '）\n');
+      return;
+    }
+    // 情况 B：多选 manifest.json + bin（发布包解压后的散文件）
+    const manifestFile = picked.find(f => f.name.toLowerCase() === 'manifest.json');
+    if (!manifestFile) {
+      setStatus('st-fw', 'err', '请把 manifest.json 也一起选中（按住 Ctrl / Cmd 多选），或直接选择发布包 zip');
+      return;
+    }
     const manifest = JSON.parse(await manifestFile.text());
     const files = {};
     for (const entry of manifest.files) {
