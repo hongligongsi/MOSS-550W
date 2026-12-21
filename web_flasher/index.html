@@ -621,6 +621,11 @@ async function loadOnline() {
     } else if (location.host.indexOf('github.io') !== -1) {
       guide = '在线版不带固件缓存且 GitHub 拉取失败（多为网络原因）。'
         + '请到 Release 页下载固件包 zip，再点「选择本地固件文件」直接选中它';
+    } else {
+      // http(s) 打开但 firmware/ 读不到：预览面板内打开、或未用 start_flasher.bat 起服务
+      guide = '本地 firmware/ 目录不可用（预览面板内打开、或未运行 start_flasher.bat 时常见）。'
+        + '请运行 web_flasher\\start_flasher.bat 后在 http://localhost:8765/ 点「自动下载」（读本地固件、无需外网），'
+        + '或点「选择本地固件文件」直接选 zip';
     }
     setStatus('st-fw', 'err', '自动载入失败：' + msg + '。' + guide);
   } finally {
