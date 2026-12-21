@@ -127,7 +127,7 @@
 // 每次发布请与 release_build.ps1 的 -FwVersion 保持一致。
 // HW_VERSION：对应硬件板型 V3.0（ESP32-S3-WROOM-1-N16R8）。
 #ifndef FW_VERSION
-#define FW_VERSION                "3.1.0"
+#define FW_VERSION                "3.1.2"
 #endif
 #define ESP550W_HW_VERSION        "V3.0"
 

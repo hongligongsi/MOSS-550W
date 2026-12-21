@@ -236,7 +236,8 @@ void AdminAuth::SetLanOnly(bool lan_only) {
 }
 
 bool AdminAuth::IsLanIp(const std::string& ip) {
-    return net_lan::IsPrivateIpv4Text(ip);
+    // 委托 net_lan：IPv4 RFC1918/回环 + IPv6 链路本地/唯一本地/映射地址
+    return net_lan::IsPrivateIpText(ip);
 }
 
 void AdminAuth::Log(const std::string& ip, const std::string& action,

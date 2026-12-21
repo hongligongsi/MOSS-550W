@@ -139,6 +139,22 @@ void TestNetLan() {
     CHECK(!net_lan::IsPrivateIpv4Text("999.1.1.1"));
     CHECK(!net_lan::IsPrivateIpv4Text("abc"));
     CHECK(!net_lan::IsPrivateIpv4Text("192.168.1"));
+    // IPv6 / 双栈：映射地址、链路本地、唯一本地、回环、公网
+    CHECK(net_lan::IsPrivateIpText("192.168.31.75"));
+    CHECK(net_lan::IsPrivateIpText("::1"));
+    CHECK(net_lan::IsPrivateIpText("fe80::1"));
+    CHECK(net_lan::IsPrivateIpText("febf::1"));
+    CHECK(net_lan::IsPrivateIpText("fc00::1"));
+    CHECK(net_lan::IsPrivateIpText("fd12:3456::1"));
+    CHECK(net_lan::IsPrivateIpText("::ffff:192.168.31.75"));
+    CHECK(net_lan::IsPrivateIpText("::FFFF:10.0.0.1"));
+    CHECK(!net_lan::IsPrivateIpText("::ffff:8.8.8.8"));
+    CHECK(!net_lan::IsPrivateIpText("2001:db8::1"));
+    CHECK(!net_lan::IsPrivateIpText("fec0::1"));   // fec0 已弃用站点本地，不放行
+    CHECK(!net_lan::IsPrivateIpText(":1"));
+    CHECK(net_lan::FirstHextet("::1") == 0);
+    CHECK(net_lan::FirstHextet("FE80::1") == 0xFE80);
+    CHECK(net_lan::FirstHextet("zzz") == -1);
 }
 
 void TestConfigValidate() {

@@ -2,16 +2,16 @@
     "firmware":  [
                      {
                          "name":  "MOSS 550W",
-                         "version":  "3.1.1",
-                         "url":  "/MOSS-550W-3.1.1.bin",
-                         "md5":  "b0319901f0aaca0d86d52fd991cb271c",
-                         "sha256":  "e7cab78d58648f5e1cd49166da3856b27dde247219858172cc6622c81da683e1",
-                         "size":  4521632,
+                         "version":  "3.1.2",
+                         "url":  "/MOSS-550W-3.1.2.bin",
+                         "md5":  "77c8e3e7c374adb3f6f72f40e939c14e",
+                         "sha256":  "1ee4ccdb2a205af09714123a6964fc85d5a7ae99d98ab3164333c4c52136933a",
+                         "size":  4522240,
                          "board":  "esp-550w",
                          "type":  "app",
                          "description":  "MOSS 550W 本地 OTA 固件"
                      }
                  ],
     "server":  "local",
-    "timestamp":  1797778410
+    "timestamp":  1797826679
 }

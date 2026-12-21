@@ -1,5 +1,14 @@
 # MOSS 550W 固件发布说明
 
+## v3.1.2-moss（2026-12-21）
+
+- **修复后台「仅局域网」白名单误杀所有访问**（严重）：ESP-IDF 在 `CONFIG_LWIP_IPV6=y` 时 httpd 用 `PF_INET6` 建监听套接字，IPv4 客户端以 `::ffff:a.b.c.d` 映射形式出现；而 `GetPeerIp` 按 16 字节 `sockaddr_in` 硬解析 28 字节 `sockaddr_in6`，取到的是 `sin6_flowinfo`（恒为 0），来源 IP 被解析成 `0.0.0.0`，落在私有网段白名单之外，**导致包括本机在内的所有浏览器访问后台都被 403 `source IP not allowed (LAN only)`**。
+- `GetPeerIp` 改用 `sockaddr_storage` 按 `ss_family` 分派：`AF_INET` 走原路径；`AF_INET6` 先识别 IPv4-mapped（前 10 字节为 0、第 10–11 字节为 `0xffff`）并还原点分十进制，其余原样 `inet_ntop` 出 IPv6 文本。缓冲区扩到 `INET6_ADDRSTRLEN`（46 字节）。
+- `net_lan.h` 新增 `IsPrivateIpText`：IPv4 走原有 RFC1918/回环判定；IPv6 放行 `::1` 回环、`fe80::/10` 链路本地、`fc00::/7` 唯一本地、`::ffff:x.x.x.x` 映射（转交 IPv4 判定）。`AdminAuth::IsLanIp` 改委托该入口。主机单测补 14 项 IPv6/映射/非法文本用例。
+- 版本号递增到 `3.1.2`，已烧录验证：`http://192.168.31.74:8080/` 返回 200（页面 92KB），`POST /api/login` 正常下发 token。
+- **产物**：`xiaozhi.bin` = 4,522,240 字节，镜像头核验 `project=MOSS-550W` / `version=3.1.2`。
+- **发布包**：固件包 `MOSS-550W-v3.1.2-moss-*.zip`、源码包 `MOSS-550W-v3.1.2-moss-source-*.zip`，均含网页烧录器且固件缓存已同步为 3.1.2。
+
 ## v3.1.1-moss（2026-12-20）
 
 - **新增「运行日志」面板**：后台导航栏新增独立视图，远程查看设备 `esp_log` 串口输出。此前后台只有操作审计日志（`/api/logs`），看不到配网 IP、初始化等真实运行日志；现在通过 `esp_log_set_vprintf` 钩子旁路采集到 64 条环形缓冲，后台每 2 秒增量拉取，支持级别筛选（信息+/警告+/仅错误/全部）、暂停、清空、自动滚动。钩子把日志转发给原回调，串口输出不受影响。

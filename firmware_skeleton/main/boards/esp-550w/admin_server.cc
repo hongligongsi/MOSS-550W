@@ -158,18 +158,40 @@ std::string GetLocalIp() {
 // ============================================================================
 // 安全辅助：来源 IP、会话 token、CSRF、统一鉴权
 // ============================================================================
-// 通过 socket getpeername 取来源 IPv4；失败返回 "unknown"
+// 通过 socket getpeername 取来源 IP（IPv4/IPv6 双栈）；失败返回 "unknown"
+// 注意：CONFIG_LWIP_IPV6=y 时 httpd 用 PF_INET6 建 socket，IPv4 客户端以
+//       ::ffff:a.b.c.d 形式出现。必须用 sockaddr_storage 按 ss_family 分派，
+//       否则按 sockaddr_in 硬读会取到 sin6_flowinfo（0.0.0.0）→ LAN 白名单全灭。
 std::string GetPeerIp(httpd_req_t* req) {
     int sock = httpd_req_to_sockfd(req);
     if (sock < 0) return "unknown";
-    struct sockaddr_in addr;
-    socklen_t len = sizeof(addr);
-    if (getpeername(sock, reinterpret_cast<struct sockaddr*>(&addr), &len) != 0) {
+    struct sockaddr_storage ss;
+    socklen_t len = sizeof(ss);
+    if (getpeername(sock, reinterpret_cast<struct sockaddr*>(&ss), &len) != 0) {
         return "unknown";
     }
-    char buf[16];
-    if (inet_ntop(AF_INET, &addr.sin_addr, buf, sizeof(buf)) == nullptr) return "unknown";
-    return std::string(buf);
+    char buf[INET6_ADDRSTRLEN];   // 46 字节，兼容 IPv6 文本
+    if (ss.ss_family == AF_INET) {
+        auto* a4 = reinterpret_cast<struct sockaddr_in*>(&ss);
+        if (inet_ntop(AF_INET, &a4->sin_addr, buf, sizeof(buf)) == nullptr) return "unknown";
+        return std::string(buf);
+    }
+    if (ss.ss_family == AF_INET6) {
+        auto* a6 = reinterpret_cast<struct sockaddr_in6*>(&ss);
+        const uint8_t* b = reinterpret_cast<const uint8_t*>(&a6->sin6_addr);
+        // IPv4-mapped (::ffff:a.b.c.d)：还原点分十进制，沿用 IPv4 白名单
+        bool mapped = true;
+        for (int i = 0; i < 10; ++i) {
+            if (b[i] != 0) { mapped = false; break; }
+        }
+        if (mapped && b[10] == 0xff && b[11] == 0xff) {
+            snprintf(buf, sizeof(buf), "%u.%u.%u.%u", b[12], b[13], b[14], b[15]);
+            return std::string(buf);
+        }
+        if (inet_ntop(AF_INET6, &a6->sin6_addr, buf, sizeof(buf)) == nullptr) return "unknown";
+        return std::string(buf);
+    }
+    return "unknown";
 }
 
 // 从请求头 X-Auth-Token 或 Cookie: moss_token=... 提取会话令牌
