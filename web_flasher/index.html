@@ -296,7 +296,7 @@
         <a href="https://github.com/hongligongsi/MOSS-550W/releases/latest" target="_blank" rel="noopener">从 Release 下载</a>。
       </div>
       <div class="row">
-        <button class="btn" id="btn-online" disabled>载入固件（本地优先）</button>
+        <button class="btn" id="btn-online" disabled>自动下载</button>
         <label class="btn secondary" for="local-files" id="label-local" style="pointer-events:none;opacity:.38">选择本地固件文件</label>
         <input class="field" type="file" id="local-files" multiple accept=".bin,.json,.zip" style="display:none" />
       </div>
@@ -409,7 +409,7 @@ function checkEnvironment() {
     return false;
   }
   // file:// 也算安全上下文，SHA256 / 手动选文件可用；但浏览器禁止 fetch 本地目录，
-  // 「载入固件（本地优先）」必然 Failed to fetch —— 提前禁用它并指路，避免撞墙后才报错
+  // 「自动下载」在 file:// 下必然 Failed to fetch —— 提前禁用它并指路，避免撞墙后才报错
   const isFileProto = location.protocol === 'file:';
   if (!secure && !isFileProto) {
     setStatus('st-env', 'err', '页面不是安全上下文，请用 localhost 或 HTTPS 打开');
@@ -616,7 +616,7 @@ async function loadOnline() {
     let guide = '请点「选择本地固件文件」：直接选发布包 zip（无需解压），或选 manifest.json + 5 个 bin';
     if (location.protocol === 'file:') {
       guide = '当前是双击 HTML（file://）打开，浏览器禁止读取同目录固件。'
-        + '请运行 web_flasher\\start_flasher.bat 启动本地服务后点「载入固件」，'
+        + '请运行 web_flasher\\start_flasher.bat 启动本地服务后点「自动下载」，'
         + '或点「选择本地固件文件」手动选 zip / manifest.json + 5 个 bin';
     } else if (location.host.indexOf('github.io') !== -1) {
       guide = '在线版不带固件缓存且 GitHub 拉取失败（多为网络原因）。'
