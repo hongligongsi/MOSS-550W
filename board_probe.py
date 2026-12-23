@@ -9,8 +9,9 @@
 功能：
     1. 自动扫描局域网内开放 8080 端口的设备（也可手动指定 IP）
     2. 用默认口令登录，换取会话 token
-    3. 读取 status / time / display / mqtt / security / logs 等只读接口
-    4. 生成中文报告 board_report.txt，并把关键字段打印到屏幕
+    3. 读取 status / time / display / mqtt / security / logs / runtime-log 等只读接口
+       （其中 /api/runtime-log 是 v3.1.1 起新增的固件 esp_log 环形缓冲日志）
+    4. 生成中文报告 board_report.txt，运行日志同时输出易读文本行，把关键字段打印到屏幕
 
 用法：
     python board_probe.py                # 自动扫描
@@ -37,6 +38,8 @@ READ_ONLY_APIS = [
     ("/api/led",      "灯效"),
     ("/api/security", "安全设置（LAN-only / 只读）"),
     ("/api/logs",     "后台操作日志"),
+    # 固件运行日志（最近 64 条；limit 防响应过大，支持 since/level 过滤）
+    ("/api/runtime-log?limit=64", "设备运行日志（esp_log 环形缓冲）"),
 ]
 
 
@@ -126,10 +129,22 @@ def main():
         print(f"[{path}] HTTP {status}")
         report.append(f"■ {name}  ({path})  HTTP {status}")
         try:
-            pretty = json.dumps(json.loads(text), ensure_ascii=False, indent=2)
+            parsed = json.loads(text)
+            pretty = json.dumps(parsed, ensure_ascii=False, indent=2)
         except ValueError:
+            parsed = None
             pretty = text[:2000]
         report.append(pretty)
+        # 运行日志额外输出易读文本行，便于直接定位启动/WiFi/后台异常
+        if path.startswith("/api/runtime-log") and isinstance(parsed, dict):
+            entries = parsed.get("entries", [])
+            if entries:
+                report.append("--- 运行日志（易读视图）---")
+                for e in entries:
+                    report.append(f"  #{e.get('seq', 0):>4} [{e.get('t', 0):>9.0f}ms] "
+                                  f"L{e.get('lvl', 2)} {e.get('tag', '')}: {e.get('msg', '')}")
+                report.append(f"--- 缓冲总数 {parsed.get('count', len(entries))}，"
+                              f"最新 seq {parsed.get('latest', 0)} ---")
         report.append("")
 
     out = "\n".join(report)
