@@ -32,10 +32,11 @@
 3. [硬件与 GPIO](Hardware-and-GPIO) / [硬件颜色标注说明](Hardware-Color-Guide)
 4. [固件架构](Firmware-Architecture)
 5. [Web 管理后台](Web-Admin)
-6. [天眼 MJPEG 推流](SkyEye-Streaming)
-7. [MCP 工具](MCP-Tools)
-8. [多端联动与服务生态](Ecosystem)
-9. [发布说明与版本下载](Release-Notes)
+6. [日志与设备状态查询](Logs-and-Status)
+7. [天眼 MJPEG 推流](SkyEye-Streaming)
+8. [MCP 工具](MCP-Tools)
+9. [多端联动与服务生态](Ecosystem)
+10. [发布说明与版本下载](Release-Notes)
 
 ## 最新版本下载
 

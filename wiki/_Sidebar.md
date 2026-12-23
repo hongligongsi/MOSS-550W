@@ -24,6 +24,7 @@
 - [自定义唤醒词](Wake-Word)
 - [人形追踪](Person-Tracking)
 - [REST API 参考](REST-API)
+- [日志与设备状态查询](Logs-and-Status)
 - [Home Assistant 接入](Home-Assistant)
 - [多端联动与服务生态](Ecosystem)
 
