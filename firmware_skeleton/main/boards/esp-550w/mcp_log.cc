@@ -1,8 +1,9 @@
 // ============================================================================
 // 文件：mcp_log.cc
 // 模块：MCP 工具调用日志实现
-// 职责：32 条定长环形缓冲 + 互斥锁；时间戳使用 esp_timer 微秒转毫秒（开机计时）；
+// 职责：64 条定长环形缓冲 + 互斥锁；时间戳使用 esp_timer 微秒转毫秒（开机计时）；
 //       记录成功标记与耗时，便于定位慢调用和失败调用。
+//       容量与文档 wiki/Logs-and-Status.md 及另外两块日志缓冲保持一致。
 // 依赖：mcp_log.h、esp_timer.h、freertos/FreeRTOS.h、cJSON.h。
 // ============================================================================
 #include "mcp_log.h"
@@ -15,7 +16,7 @@
 #include <mutex>
 
 namespace {
-constexpr int kMaxEntries = 32;
+constexpr int kMaxEntries = 64;
 constexpr size_t kToolMax = 40;
 constexpr size_t kDetailMax = 96;
 

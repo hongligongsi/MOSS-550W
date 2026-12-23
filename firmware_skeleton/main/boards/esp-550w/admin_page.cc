@@ -1005,7 +1005,7 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
           <div class="log-toolbar">
             <button type="button" id="auditRefreshBtn">↻ 刷新</button>
             <span class="spacer"></span>
-            <span class="log-sub" style="margin:0">最近 32 条</span>
+            <span class="log-sub" style="margin:0">最近 64 条</span>
           </div>
           <div class="log-terminal" id="auditTerminal" role="log" aria-label="操作与调用日志">
             <div class="log-empty">点击刷新读取操作记录…</div>

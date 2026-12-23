@@ -519,25 +519,37 @@ std::string FormatUptime() {
 }
 
 // ============================================================================
-// GET /api/status —— 状态聚合
-// ============================================================================
+// GET /api/status —— 状态聚合（完整字段说明见 wiki/Logs-and-Status.md）
 // ---------------------------------------------------------------------------
-// GET /api/status —— 状态聚合（前端每 2 秒轮询）
-// 返回 JSON 字段：
-//   device_state   int   框架 DeviceState 枚举值（前端 STATE_NAMES 映射中文）
+// 前端每 2 秒轮询，返回当前瞬时值；所有字段与文档保持一致：
+//   ok             bool  请求成功标志（与其他 API 统一）
+//   device_state   int   框架 DeviceState 枚举 0..11（详见 wiki/Logs-and-Status.md）
 //   voice_detected bool  是否检测到人声
-//   battery        {level, charging, discharging, mv}
 //   ip             string STA 优先、AP 回退的本机 IPv4
 //   board          string 固定 "esp-550w"（OTA 通道标识，勿改）
-//   motor          {horizontal, vertical, busy}
-//   led            {red_breath_level}  0/1/2，天眼红灯等级
+//   action_owner   string 当前持有独占动作的模块（空=无）
+//   camera         object 摄像头配置（CameraConfig::ToJson）
+//   battery        {level, charging, discharging, mv} 电量百分比/充放电/电压
+//   motor          {horizontal, vertical, busy, horizontal_busy,
+//                   vertical_busy, rpm} 云台双轴角度、忙状态与转速
+//   led            {red_breath_level, brightness, effect, overlay, color,
+//                   period_ms, sub_override, sub_effect, sub_color,
+//                   sub_period_ms, sub_brightness} 主副灯链状态
 //   skyeye         bool  天眼推流是否运行
-// 数据来源分散在 Application / PowerManager / StepperMotor /
-//          MossLedStrip / mcp_skyeye 五个单例，此处只读不写，无副作用。
+//   skyeye_clients int   天眼当前客户端数
+//   skyeye_url     string 天眼流地址（含 /stream）
+//   version        {firmware, hardware, hardware_detected, board_marker,
+//                   idf, board} 固件/硬件/SDK 版本
+//   system         {chip, cores, chip_revision, flash_mb, psram,
+//                   heap_free_kb, heap_total_kb, heap_min_kb, psram_free_kb,
+//                   uptime, wifi_rssi} 芯片/内存/运行时长/WiFi 信号
+// 数据来源分散在 Application / PowerManager / StepperMotor / MossLedStrip /
+//         SkyEyeStreamServer / ActionGuard 等单例，此处只读不写，无副作用。
 // ---------------------------------------------------------------------------
 esp_err_t HandleStatus(httpd_req_t* req) {
     if (!RequireAuth(req, false)) return ESP_OK;
     cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
 
     auto& app = Application::GetInstance();
     cJSON_AddNumberToObject(root, "device_state", static_cast<int>(app.GetDeviceState()));

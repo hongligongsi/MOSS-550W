@@ -5,7 +5,7 @@
 //       只读模式与仅局域网开关。
 // 依据：Roadmap 第四阶段「Web 后台安全」。
 // 依赖：nvs、mbedtls/md.h、esp_random.h、esp_timer.h；net_lan.h。
-// 注意：口令只存加盐哈希；会话只在 RAM（重启即失效）；日志上限 32 条定长存储。
+// 注意：口令只存加盐哈希；会话只在 RAM（重启即失效）；日志上限 64 条定长存储（见 wiki/Logs-and-Status.md）。
 // ============================================================================
 #ifndef ADMIN_AUTH_H
 #define ADMIN_AUTH_H
@@ -41,7 +41,7 @@ public:
     // 私有/回环 IPv4 判定（委托 net_lan.h 纯逻辑）
     static bool IsLanIp(const std::string& ip);
 
-    // 操作日志（最多 32 条，最新在前）
+    // 操作日志（最多 64 条，最新在前）
     void Log(const std::string& ip, const std::string& action,
              const std::string& detail, bool ok);
     std::string LogsToJson() const;
@@ -80,7 +80,8 @@ private:
     static constexpr int kMaxSessions = 4;
     Session sessions_[kMaxSessions];
 
-    static constexpr int kMaxLogs = 32;
+    // 后台操作日志容量：与 wiki/Logs-and-Status.md 及运行日志缓冲保持 64 条一致
+    static constexpr int kMaxLogs = 64;
     LogEntry logs_[kMaxLogs];
     int log_head_ = 0;
     int log_count_ = 0;
