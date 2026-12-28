@@ -272,6 +272,7 @@ MOSS 的人格、提示词和对话策略配置在小智云端智能体中，不
 | Web 后台与 API | [Web 管理后台](wiki/Web-Admin.md) |
 | 天眼视频流 | [天眼 MJPEG 推流](wiki/SkyEye-Streaming.md) |
 | 31 个 MCP 工具 | [MCP 工具](wiki/MCP-Tools.md) |
+| 官方内测更新与能力对照 | [官方内测更新说明](wiki/Official-Update-Notes.md) |
 | 常见问题 | [FAQ](wiki/FAQ.md) |
 | 后续开发计划 | [路线图](wiki/Roadmap.md) |
 | 主工程接入细节 | [INTEGRATION.md](firmware_skeleton/INTEGRATION.md) |

@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>MOSS 550W · 复刻中枢看板</title>
 <!--
-  流浪地球 550W（MOSS）小智 AI 生态中枢 · V3.1 复刻看板（固件 3.1.0 / Release v3.1-moss）
+  流浪地球 550W（MOSS）小智 AI 生态中枢 · V3.1.2 复刻总览看板（固件 3.1.2 / Release v3.1.2-moss）
   - 纯静态单文件，数据内嵌，进度与采购勾选状态保存到浏览器 localStorage
+  - 界面总览：集中展示 6 个独立 Web 界面（电脑端 3 + 设备端 3），支持筛选、页内预览与直达
   - 设计遵循 Apple HIG：清晰 / 顺从 / 深度，系统字体，克制动效，深浅色自适应
 -->
 <style>
@@ -210,6 +211,132 @@
   .buy-note { font-size: 11px; color: var(--ink-3); }
   .buy-count { font-size: 12px; color: var(--ink-2); margin-top: 12px; text-align: right; }
 
+  /* ============ 界面总览 ============ */
+  .iface-toolbar {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    margin-top: 20px; padding: 14px 18px; background: var(--surface-solid);
+    border: 1px solid var(--separator); border-radius: var(--radius-sm);
+  }
+  .iface-toolbar label { font-size: 13px; color: var(--ink-2); }
+  .iface-toolbar input {
+    font-family: var(--font); font-size: 13px; padding: 7px 12px; width: 190px;
+    border-radius: 8px; border: 1px solid var(--separator); background: var(--bg); color: var(--ink);
+  }
+  .iface-toolbar .tip { font-size: 12px; color: var(--ink-3); }
+  .iface-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 16px; }
+  @media (max-width: 900px) { .iface-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 640px) { .iface-grid { grid-template-columns: 1fr; } }
+  .iface-card {
+    display: flex; flex-direction: column; gap: 10px; padding: 20px;
+    background: var(--surface-solid); border: 1px solid var(--separator);
+    border-radius: var(--radius-sm); transition: transform .18s, box-shadow .18s;
+  }
+  .iface-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+  .iface-card[hidden] { display: none; }
+  .iface-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .iface-kind {
+    font-size: 11px; font-weight: 600; letter-spacing: .04em; padding: 3px 9px;
+    border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink);
+  }
+  .iface-kind.device { background: rgba(0,113,227,.12); color: var(--blue); }
+  .iface-num { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .iface-title { font-size: 16px; font-weight: 600; }
+  .iface-desc { font-size: 13px; color: var(--ink-2); line-height: 1.6; flex: 1; }
+  .iface-addr {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px; color: var(--ink-2); background: var(--bg);
+    border: 1px solid var(--separator); border-radius: 8px; padding: 7px 10px;
+    word-break: break-all;
+  }
+  .iface-note { font-size: 11px; color: var(--ink-3); line-height: 1.5; }
+  .iface-status {
+    font-size: 12px; padding: 8px 10px; border-radius: 8px; line-height: 1.5;
+  }
+  .iface-status[hidden] { display: none; }
+  .iface-status.ok { background: rgba(29,138,75,.12); color: var(--green); }
+  .iface-status.off { background: var(--accent-soft); color: var(--accent-ink); }
+  .iface-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+  .iface-actions .btn { font-size: 12px; padding: 7px 13px; min-height: 32px; }
+  .iface-actions .btn.ghost { background: var(--bg); border: 1px solid var(--separator); }
+  .iface-extra {
+    margin-top: 14px; padding: 14px 18px; font-size: 12px; color: var(--ink-2);
+    background: var(--surface-solid); border: 1px solid var(--separator);
+    border-radius: var(--radius-sm); line-height: 1.7;
+  }
+  .iface-extra b { color: var(--ink); }
+  .iface-extra code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px; background: var(--bg); padding: 2px 5px; border-radius: 5px;
+  }
+  /* 页内预览弹层：点击卡片「页内预览」打开，不离开总览看板 */
+  .preview-mask {
+    position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, .55);
+    display: none; align-items: center; justify-content: center; padding: 24px;
+  }
+  .preview-mask.open { display: flex; }
+  .preview-panel {
+    width: min(1120px, 100%); height: min(820px, 88vh); background: var(--surface-solid);
+    border-radius: var(--radius); border: 1px solid var(--separator); overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  .preview-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 16px; border-bottom: 1px solid var(--separator); flex: 0 0 auto;
+  }
+  .preview-bar .p-title { font-size: 14px; font-weight: 600; flex: 0 0 auto; }
+  .preview-bar .p-addr {
+    font-size: 12px; color: var(--ink-2); flex: 1;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .preview-bar .p-actions { display: flex; gap: 8px; flex: 0 0 auto; }
+  .preview-frame { width: 100%; flex: 1; border: 0; background: var(--bg); }
+  .preview-fallback {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; padding: 32px; text-align: center; color: var(--ink-2); background: var(--bg);
+  }
+  .preview-fallback[hidden] { display: none; }
+  .preview-fallback .fb-title { font-size: 16px; font-weight: 600; color: var(--ink); }
+  .preview-fallback .fb-desc { font-size: 13px; max-width: 420px; line-height: 1.7; }
+  .preview-fallback .fb-addr {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; padding: 8px 12px; border-radius: 8px;
+    background: var(--surface-solid); border: 1px solid var(--separator); word-break: break-all;
+  }
+
+  /* ============ OLED 屏幕预览 ============ */
+  .screen-layout {
+    display: grid; grid-template-columns: 560px 1fr; gap: 20px; margin-top: 20px; align-items: start;
+  }
+  @media (max-width: 980px) { .screen-layout { grid-template-columns: 1fr; } }
+  .oled-bezel {
+    background: #111214; border: 1px solid var(--separator); border-radius: 16px;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 10px;
+  }
+  .oled-glass {
+    width: 100%; max-width: 512px; aspect-ratio: 2 / 1; background: #000;
+    border-radius: 8px; overflow: hidden; border: 1px solid #222;
+  }
+  .oled-glass canvas {
+    width: 100%; height: 100%; display: block; image-rendering: pixelated;
+  }
+  .oled-caption { font-size: 11px; color: #8e8e93; letter-spacing: .02em; }
+  .screen-ctrl { display: flex; flex-direction: column; gap: 14px; }
+  .screen-ctrl .row-label { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+  .emoji-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .emoji-tabs .tab { font-size: 12px; padding: 6px 12px; }
+  .screen-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .screen-fields label { font-size: 11px; color: var(--ink-2); display: flex; flex-direction: column; gap: 4px; }
+  .screen-fields input {
+    font-family: var(--font); font-size: 13px; padding: 7px 10px; border-radius: 8px;
+    border: 1px solid var(--separator); background: var(--bg); color: var(--ink);
+  }
+  .screen-hint { font-size: 12px; color: var(--ink-2); line-height: 1.7; }
+  .screen-hint code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px; background: var(--bg); padding: 2px 5px; border-radius: 5px;
+  }
+
   /* ============ 资料链接 ============ */
   .links { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 20px; }
   @media (max-width: 720px) { .links { grid-template-columns: 1fr; } }
@@ -252,6 +379,8 @@
     <div class="brand"><span class="lens"></span> MOSS 550W · 复刻中枢</div>
     <div class="nav-links">
       <a href="#overview">概览</a>
+      <a href="#interfaces">界面</a>
+      <a href="#screen">屏幕</a>
       <a href="#eval">评估</a>
       <a href="#board">进度</a>
       <a href="#buy">采购</a>
@@ -262,29 +391,192 @@
 </nav>
 
 <!-- Hero -->
-<header class="hero wrap">
+<header class="hero wrap" id="overview">
   <div class="hero-logo"><img src="assets/MOSS_Minimal.png" alt="MOSS 550W 主 Logo" /></div>
-  <div class="eyebrow">流浪地球 · 小智 AI 生态中枢 · V3.1</div>
+  <div class="eyebrow">流浪地球 · 小智 AI 生态中枢 · V3.1.2</div>
   <h1>550W <span>MOSS</span></h1>
   <div class="tagline">"让智能服务于人"</div>
   <div class="quote">AI 识物 · 局域网图传 · 电脑控制 · HA 智能家居 · 双自由度姿态</div>
   <div class="feature-chips">
-    <span>HUD 状态后台</span><span>天眼 MJPEG 推流</span>
-    <span>本地 OTA 升级</span><span>恢复出厂 / 安全回滚</span>
+    <span>HUD 状态后台</span><span>运行日志</span><span>天眼 MJPEG 推流</span>
+    <span>本地 OTA 升级</span><span>网页烧录器</span><span>恢复出厂 / 安全回滚</span>
   </div>
   <div class="hero-actions">
-    <a class="btn" href="https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss" target="_blank" rel="noopener">下载固件包 v3.1-moss</a>
+    <a class="btn" href="https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1.2-moss" target="_blank" rel="noopener">下载固件包 v3.1.2-moss</a>
+    <a class="btn ghost" href="#interfaces">查看 6 个界面</a>
     <a class="btn ghost" href="web_flasher/index.html">网页烧录器（零安装）</a>
-    <a class="btn ghost" href="#board">查看复刻进度</a>
   </div>
 
   <div class="stats">
     <div class="stat"><div class="num">ESP32<small>-S3</small></div><div class="label">主控 · 16M Flash / 8M PSRAM</div></div>
-    <div class="stat"><div class="num">¥180<small> 起</small></div><div class="label">复刻成本（元器件）</div></div>
-    <div class="stat"><div class="num">12.1<small> h</small></div><div class="label">外壳打印 · 6 盘</div></div>
-    <div class="stat"><div class="num">3.1.0</div><div class="label">固件版本 · Release v3.1-moss</div></div>
+    <div class="stat"><div class="num">6<small> 个</small></div><div class="label">独立 Web 界面 · 电脑 3 + 设备 3</div></div>
+    <div class="stat"><div class="num">11<small> 视图</small></div><div class="label">HUD 后台含运行日志面板</div></div>
+    <div class="stat"><div class="num">3.1.2</div><div class="label">固件版本 · Release v3.1.2-moss</div></div>
   </div>
 </header>
+
+<!-- 界面总览 -->
+<section id="interfaces" class="wrap reveal">
+  <div class="eyebrow">Interface map</div>
+  <h2>界面总览</h2>
+  <p class="sub">项目共 6 个独立 Web 界面（电脑端 3 个、设备端 3 个）。可按类别筛选、页内预览或新窗口直达；设备端地址会随下方 IP 输入实时更新，且需设备在线并与当前网络互通。</p>
+
+  <div class="iface-toolbar">
+    <div class="tabs" id="ifaceTabs" style="margin:0">
+      <button class="tab active" data-filter="all">全部 6</button>
+      <button class="tab" data-filter="pc">电脑端 3</button>
+      <button class="tab" data-filter="device">设备端 3</button>
+    </div>
+    <label for="deviceIp">设备 IP</label>
+    <input id="deviceIp" type="text" value="192.168.31.74" placeholder="例如 192.168.31.74" />
+    <span class="tip">后台默认口令 <b>moss-550w</b>；IP 会随路由器变化</span>
+  </div>
+
+  <div class="iface-grid" id="ifaceGrid">
+    <!-- 1 · 电脑端：复刻中枢看板 -->
+    <article class="iface-card" data-group="pc">
+      <div class="iface-top"><span class="iface-kind">电脑端</span><span class="iface-num">01 / 06</span></div>
+      <div class="iface-title">复刻中枢看板</div>
+      <div class="iface-desc">方案评估、7 阶段复刻进度、三类 BOM 采购清单、资料索引与避坑指南；本机勾选状态自动保存。</div>
+      <div class="iface-addr">index.html（当前页面）</div>
+      <div class="iface-note">纯静态单文件，双击即可打开，支持手机端与深色模式。</div>
+      <div class="iface-actions">
+        <a class="btn" href="#board">跳转到进度看板</a>
+        <a class="btn ghost" href="#buy">采购清单</a>
+      </div>
+    </article>
+
+    <!-- 2 · 电脑端：网页烧录器 -->
+    <article class="iface-card" data-group="pc">
+      <div class="iface-top"><span class="iface-kind">电脑端</span><span class="iface-num">02 / 06</span></div>
+      <div class="iface-title">网页烧录器</div>
+      <div class="iface-desc">Web Serial + esptool-js 浏览器直烧：选串口、自动下载固件、SHA256 校验、写入 5 个分区并输出日志。</div>
+      <div class="iface-addr">web_flasher/index.html</div>
+      <div class="iface-note">离线优先。若浏览器拦截串口或联网失败，双击 <b>start_flasher.bat</b> 用 localhost:8765 打开。</div>
+      <div class="iface-actions">
+        <button class="btn" type="button" data-preview="web_flasher/index.html" data-title="网页烧录器">界面预览</button>
+        <button class="btn ghost" type="button" data-open="web_flasher/index.html">新窗口打开</button>
+      </div>
+    </article>
+
+    <!-- 3 · 电脑端：本地 OTA 托管 -->
+    <article class="iface-card" data-group="pc">
+      <div class="iface-top"><span class="iface-kind">电脑端</span><span class="iface-num">03 / 06</span></div>
+      <div class="iface-title">本地 OTA 托管</div>
+      <div class="iface-desc">读取 update.json 列出可升级固件，支持向设备推送版本、强制同版或降级推送并显示进度。</div>
+      <div class="iface-addr">ota_host/index.html</div>
+      <div class="iface-note">需先在 <b>ota_host/</b> 运行 <b>python -m http.server 8080</b>（服务端口 8080）。</div>
+      <div class="iface-actions">
+        <button class="btn" type="button" data-preview="ota_host/index.html" data-title="本地 OTA 托管">界面预览</button>
+        <button class="btn ghost" type="button" data-open="ota_host/index.html">新窗口打开</button>
+      </div>
+    </article>
+
+    <!-- 4 · 设备端：MOSS HUD 控制中枢 -->
+    <article class="iface-card" data-group="device">
+      <div class="iface-top"><span class="iface-kind device">设备端</span><span class="iface-num">04 / 06</span></div>
+      <div class="iface-title">MOSS HUD 控制中枢</div>
+      <div class="iface-desc">11 个视图：概览、天眼摄像头、语音唤醒、人形追踪、灯光、云台、时间、OLED、智能家居、运行日志、系统维护。</div>
+      <div class="iface-addr" data-addr="http://__DEVICE_IP__:8080">http://192.168.31.74:8080</div>
+      <div class="iface-note">仅局域网可访问；v3.1.2 已修复 IPv6 双栈导致的 403 问题。设备离线时可点「静态界面预览」查看完整 HUD 布局（数据为 —）。</div>
+      <div class="iface-status" id="deviceStatus" hidden></div>
+      <div class="iface-actions">
+        <button class="btn" type="button" data-preview="firmware_skeleton/main/boards/esp-550w/admin_page.html" data-title="MOSS HUD 控制中枢（静态界面预览）">静态界面预览</button>
+        <button class="btn ghost" type="button" data-preview="http://__DEVICE_IP__:8080" data-title="MOSS HUD 控制中枢">真机预览</button>
+        <button class="btn ghost" type="button" data-open="http://__DEVICE_IP__:8080">新窗口打开</button>
+        <button class="btn ghost" type="button" id="checkDevice">检测在线</button>
+      </div>
+    </article>
+
+    <!-- 5 · 设备端：配网首页 -->
+    <article class="iface-card" data-group="device">
+      <div class="iface-top"><span class="iface-kind device">设备端</span><span class="iface-num">05 / 06</span></div>
+      <div class="iface-title">配网首页</div>
+      <div class="iface-desc">连接 MOSS-550W 热点后自动弹出，Wi-Fi 扫描与密码输入，另有 Advanced 高级设置标签。</div>
+      <div class="iface-addr">http://192.168.4.1/（AP 模式）</div>
+      <div class="iface-note">仅设备发热点时由<b>手机浏览器</b>访问；电脑不切 WiFi 时无法直达，已配网后此入口自动关闭。</div>
+      <div class="iface-actions">
+        <a class="btn" href="https://github.com/hongligongsi/MOSS-550W/wiki/Quick-Start" target="_blank" rel="noopener">配网教程</a>
+        <button class="btn ghost" type="button" id="copyApAddr">复制手机访问地址</button>
+      </div>
+    </article>
+
+    <!-- 6 · 设备端：配网完成页 -->
+    <article class="iface-card" data-group="device">
+      <div class="iface-top"><span class="iface-kind device">设备端</span><span class="iface-num">06 / 06</span></div>
+      <div class="iface-title">配网完成页</div>
+      <div class="iface-desc">提交 Wi-Fi 凭据后显示保存结果，并引导手机/电脑回到同一局域网访问 HUD 后台。</div>
+      <div class="iface-addr">配网保存后由设备自动跳转</div>
+      <div class="iface-note">无独立手动入口；如需重配，长按按键恢复配网模式。</div>
+      <div class="iface-actions">
+        <a class="btn ghost" href="https://github.com/hongligongsi/MOSS-550W/wiki/Quick-Start" target="_blank" rel="noopener">配网教程</a>
+      </div>
+    </article>
+  </div>
+
+  <div class="iface-extra">
+    <b>另有 3 个附属显示面：</b>天眼 MJPEG 全屏弹窗（HUD「天眼摄像头」内打开）、OLED 表情/状态屏（硬件屏）、设备 <code>/upload</code> 官方 WebUpdate OTA 页。
+    <code>查看后台数据.bat</code> / <code>board_probe.py</code> 为命令行探测工具，不属于 Web 界面。
+  </div>
+</section>
+
+<!-- 页内预览弹层 -->
+<div class="preview-mask" id="previewMask" role="dialog" aria-modal="true" aria-label="界面页内预览">
+  <div class="preview-panel">
+    <div class="preview-bar">
+      <span class="p-title" id="previewTitle">界面预览</span>
+      <span class="p-addr" id="previewAddr"></span>
+      <div class="p-actions">
+        <button class="btn ghost" type="button" id="previewExternal">新窗口打开</button>
+        <button class="btn ghost" type="button" id="previewCopy">复制地址</button>
+        <button class="btn" type="button" id="previewClose">关闭</button>
+      </div>
+    </div>
+    <iframe class="preview-frame" id="previewFrame" title="界面预览"></iframe>
+    <div class="preview-fallback" id="previewFallback" hidden>
+      <div class="fb-title">当前环境不支持页内嵌入此界面</div>
+      <div class="fb-desc" id="previewFallbackDesc">预览面板的安全策略会拦截跨域或受限页面；请点右上角「新窗口打开」访问，或把本看板通过本地服务打开。</div>
+      <div class="fb-addr" id="previewFallbackAddr"></div>
+      <button class="btn" type="button" id="previewFallbackOpen">在新窗口打开</button>
+    </div>
+  </div>
+</div>
+
+<!-- 屏幕显示界面（OLED 硬件屏模拟） -->
+<section id="screen" class="wrap reveal">
+  <div class="eyebrow">OLED display</div>
+  <h2>屏幕显示界面</h2>
+  <p class="sub">0.96 寸 SSD1306（128×64，I2C 0x3C）自绘 MOSS 表情与信息屏，10Hz 刷新、脏帧不刷总线。下面按真实 1bpp 点阵模拟，可切换 7 种设备状态。</p>
+  <div class="screen-layout">
+    <div class="oled-bezel">
+      <div class="oled-glass"><canvas id="oledCanvas" width="128" height="64" aria-label="OLED 屏幕模拟"></canvas></div>
+      <div class="oled-caption">SSD1306 · 128×64 · 1bpp 单色 · 10Hz</div>
+    </div>
+    <div class="card screen-ctrl">
+      <div>
+        <div class="row-label">设备状态（点击切换表情）</div>
+        <div class="emoji-tabs" id="oledStates" style="margin:10px 0 0">
+          <button class="tab active" data-state="idle">待机 IDLE</button>
+          <button class="tab" data-state="listen">监听 LISTEN</button>
+          <button class="tab" data-state="think">思考 THINK</button>
+          <button class="tab" data-state="talk">说话 TALK</button>
+          <button class="tab" data-state="track">追踪 TRACK</button>
+          <button class="tab" data-state="lock">锁定 LOCK</button>
+          <button class="tab" data-state="alert">告警 ALERT</button>
+        </div>
+      </div>
+      <div class="screen-fields">
+        <label>IP 地址<input id="oledIp" type="text" value="192.168.31.74" maxlength="15" /></label>
+        <label>电量 %<input id="oledBat" type="number" value="87" min="0" max="100" /></label>
+      </div>
+      <div class="screen-hint">
+        顶部栏显示时间 / 芯片温度 / 电量，底部栏显示 IP 与状态标签；中间是 MOSS 眼睛动画。<br>
+        优先级：<code>Alert &gt; Locked &gt; Tracking &gt; 语音状态 &gt; Idle</code>；待机 30 秒无操作自动熄屏，可在后台「OLED 屏幕」或 <code>/api/display</code> 调整方向与熄屏时间。<br>
+        完整说明见 <a href="https://github.com/hongligongsi/MOSS-550W/wiki/OLED-UI" target="_blank" rel="noopener">Wiki · OLED-UI</a>。
+      </div>
+    </div>
+  </div>
+</section>
 
 <!-- 方案评估 -->
 <section id="eval" class="wrap reveal">
@@ -365,8 +657,14 @@
   <h2>资料索引</h2>
   <p class="sub">所有官方开源与教程入口，一并汇总。复刻群：646681797 / 1035161350，口令 8083267A。</p>
   <div class="links">
-    <a class="link" href="https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss" target="_blank" rel="noopener">
-      <span class="li-icon">⬇️</span><span><div class="li-title">固件发布 · GitHub Release</div><div class="li-sub">v3.1-moss · 可烧录固件包 + 源码包</div></span></a>
+    <a class="link" href="https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1.2-moss" target="_blank" rel="noopener">
+      <span class="li-icon">⬇️</span><span><div class="li-title">固件发布 · GitHub Release</div><div class="li-sub">v3.1.2-moss · 可烧录固件包 + 源码包 + 网页烧录器</div></span></a>
+    <a class="link" href="https://github.com/hongligongsi/MOSS-550W/wiki" target="_blank" rel="noopener">
+      <span class="li-icon">📖</span><span><div class="li-title">项目 Wiki · 25 篇文档</div><div class="li-sub">硬件、固件、后台、天眼、MCP、OTA 与发布说明</div></span></a>
+    <a class="link" href="https://github.com/hongligongsi/MOSS-550W/wiki/Official-Update-Notes" target="_blank" rel="noopener">
+      <span class="li-icon">🆕</span><span><div class="li-title">官方内测更新说明（存档）</div><div class="li-sub">人脸跟随 / OLED 竖屏 / 五档清晰度 / 内测 OTA 流程与能力对照</div></span></a>
+    <a class="link" href="https://github.com/hongligongsi/MOSS-550W/wiki/Logs-and-Status" target="_blank" rel="noopener">
+      <span class="li-icon">📋</span><span><div class="li-title">运行日志与 /api/status</div><div class="li-sub">日志字段、设备状态 0–11 与故障排查流程</div></span></a>
     <a class="link" href="web_flasher/index.html" target="_blank" rel="noopener">
       <span class="li-icon">🔧</span><span><div class="li-title">网页烧录器 · 零安装</div><div class="li-sub">Chrome / Edge 浏览器直烧，SHA256 校验后写入 5 个分区</div></span></a>
     <a class="link" href="https://oshwhub.com/zk272761180/v30-wandering-earth-moss550w-xia" target="_blank" rel="noopener">
@@ -401,13 +699,17 @@
     <details><summary>能买二手成品板吗？</summary><p>不能。设备内置激活机制绑定，二手板无法正常使用，作者已明确提示。</p></details>
     <details><summary>必须买 18650 电池吗？</summary><p>不必。3.7V、PH2.0-2P、负载 2A+ 的锂电池包均可，建议 3500mAh 以上；18650 只是有现成卡扣。</p></details>
     <details><summary>激活码怎么获取？</summary><p>加入复刻 QQ 群（646681797 / 1035161350，口令 8083267A），按群提示发言即可无偿获取，码动态更新。</p></details>
-    <details><summary>OTA 升级前为什么要先有线烧录一次？</summary><p>现网 V2.1 固件没有 OTA 旁路通道，新版镜像的工程名为 MOSS-550W、版本为 3.1.0。请先用 Release 包按 <b>FLASH.txt</b> 有线烧录一次；之后即可在 Web 后台或本地 OTA 页升级，强制推送可带 <b>X-OTA-Force: 1</b> 头跳过版本比较，升级失败会自动回滚。</p></details>
+    <details><summary>OTA 升级前为什么要先有线烧录一次？</summary><p>现网 V2.1 固件没有 OTA 旁路通道，新版镜像的工程名为 MOSS-550W、版本为 3.1.2。请先用 v3.1.2-moss Release 包按 <b>FLASH.txt</b> 有线烧录一次；之后即可在 Web 后台或本地 OTA 页升级，强制推送可带 <b>X-OTA-Force: 1</b> 头跳过版本比较，升级失败会自动回滚。</p></details>
+    <details><summary>后台地址打不开，或提示 403 source IP not allowed？</summary><p>确认手机/电脑与设备在同一局域网，访问 <b>http://设备IP:8080</b>（默认口令 <b>moss-550w</b>）。v3.1.1 之前在 IPv6 双栈网络下会把来源 IP 误判为外网而返回 403，v3.1.2 已修复；若仍打不开可在后台「运行日志」或 <code>board_probe.py</code> 报告里查看来源 IP 与状态。</p></details>
+    <details><summary>网页烧录器提示自动下载失败或串口被拦截？</summary><p>优先使用 Release 包内附带的网页烧录器与固件缓存；双击 <b>start_flasher.bat</b> 以 <b>http://localhost:8765</b> 打开（iframe 或 file:// 下浏览器会禁用 Web Serial）。若仍无法联网拉取，点「选择本地固件文件」手动选发布包 zip 或合并 bin。</p></details>
+    <details><summary>运行日志在哪里看，会记录什么？</summary><p>登录 HUD 后台后切到「运行日志」标签，支持级别筛选、暂停、清空与自动滚动；环形缓冲保留最近 64 条 ESP-IDF 日志，并由 <code>/api/runtime-log</code> 提供读取。详见 Wiki《Logs and Status》，日志不含语音内容与 Wi-Fi 密码。</p></details>
+    <details><summary>原作者内测版的人脸跟随 / OLED 竖屏，与本复刻固件一样吗？</summary><p>不一样。官方内测版新增 PC 端人脸跟随（<code>moss-follow.local:18180</code>）、OLED 竖屏与四档方向、天眼五档清晰度、屏幕+灯光总开关等；本仓库 v3.1.2-moss 实现的是本地人形追踪（YOLO + 卡尔曼 + PID）、横屏 MOSS 表情屏与分辨率/帧率/画质配置，部分能力路线不同或尚未实现。完整原文与逐项对照见 Wiki <a href="https://github.com/hongligongsi/MOSS-550W/wiki/Official-Update-Notes" target="_blank" rel="noopener">《官方内测更新说明（存档）》</a>。</p></details>
   </div>
 </section>
 
 <footer>
   数据整理自作者「大道至简」开源资料 · 项目协议 CC BY-NC-ND 3.0 · 仅供学习交流<br>
-  固件 v3.1.0 · Release v3.1-moss · 进度与勾选仅保存在你本机浏览器 · 完整攻略见 <b>550W复刻完全攻略.md</b>
+  固件 v3.1.2 · Release v3.1.2-moss · 进度与勾选仅保存在你本机浏览器 · 完整攻略见 <b>550W复刻完全攻略.md</b>
 </footer>
 
 <script>
@@ -566,11 +868,317 @@
   document.getElementById("buyTabs").addEventListener("click", e => {
     const t = e.target.closest(".tab");
     if (!t) return;
-    document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
+    document.querySelectorAll("#buyTabs .tab").forEach(x => x.classList.remove("active"));
     t.classList.add("active");
     activeTab = Number(t.dataset.tab);
     renderBuy();
   });
+
+  /* ---------- 界面总览：筛选 / 设备 IP 绑定 / 页内预览 ---------- */
+  const ifaceGrid = document.getElementById("ifaceGrid");
+  const deviceIp = document.getElementById("deviceIp");
+  const PLACEHOLDER = "__DEVICE_IP__";
+
+  // 把卡片中的设备 IP 占位符替换为当前输入值（地址栏与按钮链接同步）
+  function syncDeviceIp() {
+    const ip = (deviceIp.value || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+    if (!ip) return;
+    ifaceGrid.querySelectorAll("[data-addr]").forEach(el => {
+      el.textContent = el.dataset.addr.split(PLACEHOLDER).join(ip);
+    });
+    ifaceGrid.querySelectorAll("[data-preview],[data-open]").forEach(el => {
+      if (el.dataset.preview) {
+        // 首次保存模板，之后每次改 IP 都从模板重新解析，避免占位符被覆盖
+        if (!el.dataset.previewTpl) el.dataset.previewTpl = el.dataset.preview;
+        if (el.dataset.previewTpl.indexOf(PLACEHOLDER) !== -1)
+          el.dataset.preview = el.dataset.previewTpl.split(PLACEHOLDER).join(ip);
+      }
+      if (el.dataset.open) {
+        if (!el.dataset.openTpl) el.dataset.openTpl = el.dataset.open;
+        if (el.dataset.openTpl.indexOf(PLACEHOLDER) !== -1)
+          el.dataset.open = el.dataset.openTpl.split(PLACEHOLDER).join(ip);
+      }
+    });
+  }
+  deviceIp.addEventListener("input", syncDeviceIp);
+
+  // 类别筛选：全部 / 电脑端 / 设备端
+  document.getElementById("ifaceTabs").addEventListener("click", e => {
+    const t = e.target.closest(".tab");
+    if (!t) return;
+    document.querySelectorAll("#ifaceTabs .tab").forEach(x => x.classList.remove("active"));
+    t.classList.add("active");
+    const filter = t.dataset.filter;
+    ifaceGrid.querySelectorAll(".iface-card").forEach(card => {
+      card.hidden = filter !== "all" && card.dataset.group !== filter;
+    });
+  });
+
+  // 界面预览弹层：同源页面走 iframe；嵌入预览面板时跨域地址会被 CSP 拦截，直接给出新窗口引导
+  const previewMask = document.getElementById("previewMask");
+  const previewFrame = document.getElementById("previewFrame");
+  const previewFallback = document.getElementById("previewFallback");
+  const previewFallbackDesc = document.getElementById("previewFallbackDesc");
+  const previewFallbackAddr = document.getElementById("previewFallbackAddr");
+  const previewTitle = document.getElementById("previewTitle");
+  const previewAddr = document.getElementById("previewAddr");
+  const previewExternal = document.getElementById("previewExternal");
+  const embedded = window.self !== window.top;
+  let currentPreviewUrl = "";
+
+  function isCrossOrigin(url) {
+    try { return new URL(url, location.href).origin !== location.origin; }
+    catch (e) { return true; }
+  }
+  function showFallback(url, desc) {
+    previewFrame.hidden = true;
+    previewFrame.src = "about:blank";
+    previewFallbackDesc.textContent = desc;
+    previewFallbackAddr.textContent = url;
+    previewFallback.hidden = false;
+  }
+  function closePreview() {
+    previewMask.classList.remove("open");
+    previewFrame.src = "about:blank";
+    currentPreviewUrl = "";
+  }
+  function openPreview(title, url) {
+    currentPreviewUrl = url;
+    previewTitle.textContent = title;
+    previewAddr.textContent = url;
+    previewMask.classList.add("open");
+    if (embedded && isCrossOrigin(url)) {
+      showFallback(url, "当前预览面板的安全策略（CSP frame-src 'self'）禁止嵌入外部地址。点「新窗口打开」即可访问；若设备未通电或不在同一局域网，请先连接设备。");
+      return;
+    }
+    previewFallback.hidden = true;
+    previewFrame.hidden = false;
+    previewFrame.src = url;
+  }
+  previewFrame.addEventListener("error", () => {
+    showFallback(currentPreviewUrl, "页面加载被浏览器或预览环境拦截。请点「新窗口打开」；网页烧录器需在 localhost 或 HTTPS 下使用串口。");
+  });
+  document.getElementById("previewClose").addEventListener("click", closePreview);
+  previewExternal.addEventListener("click", () => {
+    if (currentPreviewUrl) window.open(currentPreviewUrl, "_blank", "noopener");
+  });
+  document.getElementById("previewFallbackOpen").addEventListener("click", () => {
+    if (currentPreviewUrl) window.open(currentPreviewUrl, "_blank", "noopener");
+  });
+  document.getElementById("previewCopy").addEventListener("click", () => {
+    if (!currentPreviewUrl) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(currentPreviewUrl).catch(() => {});
+    }
+  });
+  previewMask.addEventListener("click", e => { if (e.target === previewMask) closePreview(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && previewMask.classList.contains("open")) closePreview(); });
+
+  ifaceGrid.addEventListener("click", e => {
+    const btn = e.target.closest("[data-preview],[data-open]");
+    if (!btn) return;
+    const url = btn.dataset.preview || btn.dataset.open;
+    if (btn.dataset.open) window.open(url, "_blank", "noopener");
+    else openPreview(btn.dataset.title || "界面预览", url);
+  });
+
+  // 设备在线检测：no-cors 只判断网络可达，不依赖设备返回 CORS 头
+  const deviceStatus = document.getElementById("deviceStatus");
+  const checkBtn = document.getElementById("checkDevice");
+  if (checkBtn) {
+    checkBtn.addEventListener("click", () => {
+      const ip = (deviceIp.value || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+      if (!ip) return;
+      const url = "http://" + ip + ":8080/";
+      deviceStatus.hidden = false;
+      deviceStatus.className = "iface-status";
+      deviceStatus.textContent = "正在检测 " + url + " ...";
+      const timer = new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3000));
+      Promise.race([fetch(url, { mode: "no-cors", cache: "no-store" }), timer])
+        .then(() => {
+          deviceStatus.className = "iface-status ok";
+          deviceStatus.textContent = "在线：可打开 HUD 后台（口令 moss-550w）";
+        })
+        .catch(() => {
+          deviceStatus.className = "iface-status off";
+          deviceStatus.textContent = "离线：确认设备已通电并连上同一 WiFi；DHCP 可能分配了新 IP，请查串口日志或路由器后更新上方 IP。";
+        });
+    });
+  }
+  deviceIp.addEventListener("input", () => { if (deviceStatus) deviceStatus.hidden = true; });
+
+  // 配网首页只能在手机连设备热点时打开，这里提供地址复制，避免从电脑误点
+  const copyApBtn = document.getElementById("copyApAddr");
+  if (copyApBtn) {
+    copyApBtn.addEventListener("click", () => {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText("http://192.168.4.1/").catch(() => {});
+      }
+      copyApBtn.textContent = "已复制，请用手机打开";
+      setTimeout(() => { copyApBtn.textContent = "复制手机访问地址"; }, 1800);
+    });
+  }
+
+  /* ---------- OLED 屏幕模拟：按真实 128×64 1bpp + Bayer 4×4 抖动渲染 ---------- */
+  (function () {
+    const canvas = document.getElementById("oledCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const W = 128, H = 64;
+
+    // 离屏画布先做抗锯齿绘制，再统一阈值化 + 有序抖动，得到真实单色点阵效果
+    const off = document.createElement("canvas");
+    off.width = W; off.height = H;
+    const t = off.getContext("2d");
+    const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+    let state = "idle";
+    const ipInput = document.getElementById("oledIp");
+    const batInput = document.getElementById("oledBat");
+    const LABELS = {
+      idle: "IDLE", listen: "LISTEN", think: "THINK", talk: "TALK",
+      track: "TRACK", lock: "LOCK", alert: "ALERT"
+    };
+
+    // 状态切换按钮
+    document.getElementById("oledStates").addEventListener("click", e => {
+      const btn = e.target.closest(".tab");
+      if (!btn) return;
+      document.querySelectorAll("#oledStates .tab").forEach(x => x.classList.remove("active"));
+      btn.classList.add("active");
+      state = btn.dataset.state;
+    });
+
+    // 绘制一只 MOSS 眼睛：巩膜 → 抖动虹膜 → 瞳孔 → 高光
+    function drawEye(cx, cy, rx, ry, gx, gy, blink) {
+      const h = ry * (1 - blink);
+      if (h < 0.7) { t.fillStyle = "#fff"; t.fillRect(cx - rx, cy, rx * 2, 1); return; }
+      t.fillStyle = "#fff";
+      t.beginPath(); t.ellipse(cx, cy, rx, h, 0, 0, Math.PI * 2); t.fill();
+      t.fillStyle = "#888"; // 中间灰阶经 Bayer 抖动后形成灰色虹膜
+      t.beginPath(); t.ellipse(cx + gx, cy + gy, rx * 0.54, h * 0.64, 0, 0, Math.PI * 2); t.fill();
+      t.fillStyle = "#000";
+      t.beginPath(); t.ellipse(cx + gx, cy + gy, rx * 0.26, h * 0.34, 0, 0, Math.PI * 2); t.fill();
+      t.fillStyle = "#fff";
+      t.fillRect(Math.round(cx + gx - 2), Math.round(cy + gy - 2), 2, 2);
+    }
+
+    // 单帧渲染：now 为毫秒时间戳，用于呼吸/眨眼/扫视等动画
+    function render(now) {
+      const sec = now / 1000;
+      t.fillStyle = "#000";
+      t.fillRect(0, 0, W, H);
+      t.fillStyle = "#fff";
+
+      // 顶部信息栏：时间 / 温度 / 电量
+      const d = new Date();
+      const hhmm = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+      t.font = "7px ui-monospace, monospace";
+      t.textBaseline = "top";
+      t.fillText(hhmm, 3, 1);
+      t.fillText("36C", 46, 1);
+      const bat = Math.max(0, Math.min(100, Number(batInput.value) || 0));
+      t.strokeStyle = "#fff"; t.lineWidth = 1;
+      t.strokeRect(94.5, 1.5, 13, 7);
+      t.fillRect(108, 3.5, 2, 3);
+      t.fillRect(96, 3, Math.round(10 * bat / 100), 5);
+      t.fillText(bat + "%", 112, 1);
+      t.fillRect(0, 10, W, 1);
+
+      // 中间眼睛区：按状态改变视线、瞳孔、眉毛与辅助动效
+      const cx1 = 43, cx2 = 85, cy = 31;
+      const breath = 1 + 0.04 * Math.sin(sec * 2.2);
+      let rx = 13 * breath, ry = 10 * breath, gx = 0, gy = 0, blink = 0;
+      let jitter = 0, pupilScale = 1;
+
+      if (state === "idle") {
+        // 待机：随机扫视 + 2.2~4s 间隔的平滑眨眼
+        gx = Math.sin(sec * 0.7) * 1.6;
+        const phase = sec % 3.2;
+        if (phase > 2.9) blink = Math.sin((phase - 2.9) / 0.3 * Math.PI);
+      } else if (state === "listen") {
+        rx = 14; ry = 11 * (1 + 0.06 * Math.sin(sec * 4));
+        // 两侧声波弧线
+        t.lineWidth = 1;
+        for (let i = 0; i < 3; i++) {
+          const r = 6 + i * 4 + Math.sin(sec * 6 + i) * 1.5;
+          t.beginPath(); t.arc(17, cy, r, -0.6, 0.6); t.stroke();
+          t.beginPath(); t.arc(111, cy, r, Math.PI - 0.6, Math.PI + 0.6); t.stroke();
+        }
+      } else if (state === "think") {
+        gy = -2.2; gx = Math.sin(sec * 1.3) * 0.8;
+        // 底部三颗点绕圈
+        for (let i = 0; i < 3; i++) {
+          const a = sec * 4 + i * Math.PI * 2 / 3;
+          t.fillRect(Math.round(64 + Math.cos(a) * 7), Math.round(47 + Math.sin(a) * 2.5), 2, 2);
+        }
+      } else if (state === "talk") {
+        gx = Math.sin(sec * 5) * 1.2;
+        // 9 根声波口型柱
+        for (let i = 0; i < 9; i++) {
+          const h = 2 + Math.abs(Math.sin(sec * 7 + i * 0.7)) * 7;
+          t.fillRect(40 + i * 6, Math.round(51 - h), 3, Math.round(h));
+        }
+      } else if (state === "track") {
+        gx = Math.sin(sec * 2.4) * 3.5;
+        t.fillRect(8, 29, 4, 1); t.fillRect(9, 27, 1, 5); // 左箭头
+        t.fillRect(116, 29, 4, 1); t.fillRect(118, 27, 1, 5); // 右箭头
+      } else if (state === "lock") {
+        gx = Math.sin(sec * 0.9) * 2; gy = Math.cos(sec * 0.7) * 1.5;
+        // 四角取景框
+        const L = 8, x0 = 22, x1 = 106, y0 = 15, y1 = 47;
+        [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]].forEach(([x, y, dx, dy]) => {
+          t.fillRect(dx > 0 ? x : x - L, y, L, 1);
+          t.fillRect(x, dy > 0 ? y : y - L, 1, L);
+        });
+      } else if (state === "alert") {
+        pupilScale = 0.55;
+        jitter = Math.sin(sec * 40) * 1.8;
+        blink = 0;
+        // 双层闪烁边框 + 大感叹号
+        if (Math.floor(sec * 3) % 2 === 0) {
+          t.strokeRect(1.5, 11.5, W - 3, 40);
+          t.strokeRect(3.5, 13.5, W - 7, 36);
+        }
+        t.font = "bold 16px ui-monospace, monospace";
+        t.fillText("!", 61, 16);
+      }
+
+      drawEye(cx1 + jitter, cy, rx, ry, gx, gy * (state === "alert" ? 0 : 1), blink);
+      drawEye(cx2 + jitter, cy, rx, ry, gx, gy * (state === "alert" ? 0 : 1), blink);
+      if (pupilScale < 1) {
+        // 告警状态缩小瞳孔：覆盖眼球中心小区域再点白高光
+        t.fillStyle = "#000";
+        [cx1, cx2].forEach(cx => { t.beginPath(); t.ellipse(cx + jitter + gx, cy, 3, 4, 0, 0, Math.PI * 2); t.fill(); });
+      }
+
+      // 底部信息栏：IP 与状态标签
+      t.fillStyle = "#fff";
+      t.fillRect(0, 52, W, 1);
+      t.font = "7px ui-monospace, monospace";
+      const ip = (ipInput.value || "NO IP").toUpperCase().slice(0, 15);
+      const label = LABELS[state] || "IDLE";
+      t.fillText(ip, 3, 55);
+      t.fillText(label, W - 3 - label.length * 4.3, 55);
+
+      // 1bpp 阈值化 + Bayer 4×4 有序抖动
+      const img = t.getImageData(0, 0, W, H);
+      const data = img.data;
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          const threshold = (BAYER[(y & 3) * 4 + (x & 3)] + 0.5) / 16 * 255;
+          const v = data[i] > threshold ? 255 : 0;
+          data[i] = data[i + 1] = data[i + 2] = v;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    }
+
+    // 与硬件一致：10Hz 刷新
+    render(performance.now());
+    setInterval(() => render(performance.now()), 100);
+  })();
 
   /* ---------- 滚动出现动画 ---------- */
   const io = new IntersectionObserver(entries => {

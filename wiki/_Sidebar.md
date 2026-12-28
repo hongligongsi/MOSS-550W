@@ -30,6 +30,7 @@
 
 ## 项目维护
 
+- [官方内测更新说明（存档）](Official-Update-Notes)
 - [发布说明与版本下载](Release-Notes)
 - [路线图](Roadmap)
 - [多上游版本兼容说明](Upstream-Compatibility)

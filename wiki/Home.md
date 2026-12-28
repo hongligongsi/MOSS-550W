@@ -37,17 +37,20 @@
 8. [MCP 工具](MCP-Tools)
 9. [多端联动与服务生态](Ecosystem)
 10. [发布说明与版本下载](Release-Notes)
+11. [官方内测更新说明（存档）](Official-Update-Notes)
 
 ## 最新版本下载
 
 预编译固件包与源码包已发布在 GitHub Releases：
 
-**[v3.1-moss 发布页](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss)**（2026-12-20，最新）
+**[v3.1.2-moss 发布页](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1.2-moss)**（2026-12-21，最新）
 
-- `MOSS-550W-v3.1-moss-*.zip`（以 Release 页面实际附件为准）：可烧录固件包，含 5 个 bin、`manifest.json`（地址 + SHA256）、`FLASH.txt`，以及带本地固件缓存的网页烧录器 `web_flasher/`（解压双击 `start_flasher.bat` 即可浏览器直烧）；
-- `MOSS-550W-v3.1-moss-source-*.zip`：源码包（不含构建产物与逆向工具目录）。
+- `MOSS-550W-v3.1.2-moss-*.zip`（以 Release 页面实际附件为准）：可烧录固件包，含 5 个 bin、`manifest.json`（地址 + SHA256）、`FLASH.txt`，以及带本地固件缓存的网页烧录器 `web_flasher/`（解压双击 `start_flasher.bat` 即可浏览器直烧）；
+- `MOSS-550W-v3.1.2-moss-source-*.zip`：源码包（不含构建产物与逆向工具目录）。
 
-上一版 [v3.0-moss](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss)（2026-12-18）仍保留在 Releases 页面。不想自己编译可直接下载固件包，按包内 `FLASH.txt` 烧录。变更清单见 [发布说明](Release-Notes)。
+此前版本 [v3.1.1-moss](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1.1-moss)、[v3.1-moss](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.1-moss)、[v3.0-moss](https://github.com/hongligongsi/MOSS-550W/releases/tag/v3.0-moss) 保留在 Releases 页面。不想自己编译可直接下载固件包，按包内 `FLASH.txt` 烧录。变更清单见 [发布说明](Release-Notes)。
+
+> 原作者同期发布的官方内测固件更新说明（人脸跟随、OLED 竖屏、OTA 内测流程等）见 [官方内测更新说明（存档）](Official-Update-Notes)，含与本复刻骨架的能力对照。
 
 ## 系统分层
 
@@ -81,7 +84,7 @@
 | HUD 仪表（电量 / Wi-Fi 雷达 / 双轴罗盘 / 运行·内存） | 完成 |
 | 恢复出厂设置 | 完成（白名单清 NVS，保留配网与云端绑定） |
 | 激活服务端交互 | 客户端骨架 |
-| ESP-IDF v6.1.1 完整构建 | ✅ 通过，已发布 v3.1-moss 固件包 |
+| ESP-IDF v6.1.1 完整构建 | ✅ 通过，已发布 v3.1.2-moss 固件包 |
 | 真机验证 | v3.1-moss 已在 N16R8 板烧录并配网成功（后台 :8080、IP 192.168.31.74）；OLED/摄像头未焊，后台业务字段需浏览器登录核对 |
 
 ## 许可
