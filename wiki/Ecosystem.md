@@ -6,7 +6,7 @@
 
 | 能力 | 现状 | 位置 |
 |---|---|---|
-| 设备端 MCP | JSON-RPC 2.0 over WebSocket，27 个专有工具 + 4 个框架内置工具 | `mcp_tools/`、内置 `mcp_server` |
+| 设备端 MCP | JSON-RPC 2.0 over WebSocket，35 个专有工具 + 4 个框架内置工具（v3.2.0 含人脸跟随与屏幕+灯光总开关） | `mcp_tools/`、内置 `mcp_server` |
 | 本地 REST | `:8080` 管理后台，灯效/云台/追踪/天眼/唤醒词/OTA/日志/配置导入导出 | `admin_server.cc` |
 | 设备发现 | mDNS `moss-admin`（`_http._tcp:8080`） | `admin_server.cc` |
 | 视觉与云台 | OV2640 抓帧、MJPEG 天眼推流、本地行人检测 + 闭环 PID 双轴云台 | `skyeye_stream.cc`、`person_track.cc` |
