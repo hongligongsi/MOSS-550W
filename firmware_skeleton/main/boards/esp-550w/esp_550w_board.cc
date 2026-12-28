@@ -24,6 +24,9 @@
 #include "mcp_tools/mcp_local_ota.h"
 #include "mcp_tools/mcp_syskey.h"
 #include "mcp_tools/mcp_motion.h"
+#include "mcp_tools/mcp_device.h"
+#include "device_switches.h"
+#include "face_follow.h"
 #include "admin_server.h"
 #include "assets/lang_config.h"
 
@@ -122,6 +125,8 @@ void Esp550wBoard::InitializeCamera() {
     // 人形追踪复用同一摄像头：抓帧走"复制后立即归还 fb"，与推流互不长期占用。
     // 追踪任务默认不启动，由用户通过 Web 后台 /api/track 或 MCP 工具开启。
     PersonTrack::GetInstance().BindCamera(static_cast<Ov2640Camera*>(camera_));
+    // 人脸跟随服务复用同一摄像头（默认不启动，由后台或 MCP 开启）
+    FaceFollow::GetInstance().BindCamera(static_cast<Ov2640Camera*>(camera_));
 #if TRACK_DEFAULT_ENABLED
     PersonTrack::GetInstance().Start();
 #endif
@@ -187,6 +192,10 @@ void Esp550wBoard::InitializeMcpTools() {
     // 其他：播报时间、verifyUserPwd（FUN_42021094）
     RegisterMotionTools();       // self.system.announce_time / verifyUserPwd
 
+    // 设备级：屏幕+灯光总开关、人脸跟随服务（官方内测版新增能力）
+    RegisterDeviceSwitchTools(); // self.device.set_av
+    RegisterFaceFollowTools();   // self.FaceFollow.start/stop/get_status/set_params/reset_params
+
     // 打印工具清单自检（框架提供 LogToolInventory；17 专有 + 4 内置 = 21）
     McpServer::GetInstance().LogToolInventory();
 }
@@ -220,6 +229,8 @@ Esp550wBoard::Esp550wBoard() {
     InitializeSsd1306Display();
     InitializeCamera();
     InitializeLed();          // 灯链独立于摄像头，越早点亮越能反馈启动状态
+    // 屏幕 + 灯光总开关：读取 NVS 上次状态并应用到 OLED 与两条灯链（重启保持）
+    DeviceSwitches::GetInstance().Init();
     InitializeAdminServer();  // 后台管理界面（:8080）
     InitializeButtons();
     InitializeMcpTools();

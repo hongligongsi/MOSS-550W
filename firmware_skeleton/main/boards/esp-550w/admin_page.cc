@@ -690,6 +690,15 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
           <button class="tinted wide" id="openStreamBtn">直播页</button>
           <button class="tinted wide" id="snapshotBtn">快照</button>
         </div>
+        <!-- 天眼五档清晰度（官方内测版）：随时切换，设备记住上次档位 -->
+        <label style="margin-top:12px">清晰度 <span id="skyQVal">读取中…</span></label>
+        <div class="seg chips" id="skyQualitySeg">
+          <button type="button" data-q="0">极速</button>
+          <button type="button" data-q="1" class="on">流畅</button>
+          <button type="button" data-q="2">跟随同档</button>
+          <button type="button" data-q="3">高清</button>
+          <button type="button" data-q="4">超清</button>
+        </div>
         <div class="hint" id="skyTip">推流地址：—</div>
       </section>
 
@@ -855,6 +864,9 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
           <button class="primary wide" id="rotateBtn">旋转</button>
           <button class="danger wide" id="stopBtn">停止</button>
         </div>
+        <label for="alignThr">双轴对准自动停转阈值 <span id="alignThrVal">0.25°</span></label>
+        <input type="range" id="alignThr" min="5" max="200" step="5" value="25">
+        <div class="hint">目标角度差小于该阈值时视为已对准，对应轴自动停转并断电，防止空转抖动；垂直轴带 ±90° 软件限位，启停带平滑加减速。</div>
       </section>
     </div>
 
@@ -886,15 +898,20 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
         <h3><span class="ico">▣</span> OLED 屏幕 DISPLAY</h3>
         <label>显示方向</label>
         <div class="seg" id="orientSeg">
-          <button data-o="0" class="on">正常</button>
-          <button data-o="1">180° 翻转</button>
-          <button data-o="2">左右镜像</button>
-          <button data-o="3">上下镜像</button>
+          <button data-o="0">竖屏</button>
+          <button data-o="1" class="on">横屏</button>
+          <button data-o="2">竖屏翻转 180°</button>
+          <button data-o="3">横屏翻转 180°</button>
         </div>
         <label for="idleTimeout">无操作熄屏 <span id="idleTimeoutVal">30 秒</span></label>
         <input type="range" id="idleTimeout" min="0" max="300" step="15" value="30">
+        <!-- 屏幕 + 灯光总开关：一键关闭本机 OLED 与全部灯链，重启保持；不影响智能家居灯 -->
+        <div class="srow">
+          <span class="slabel">屏幕 + 灯光总开关</span>
+          <label class="switch"><input type="checkbox" id="masterAv" checked><i></i></label>
+        </div>
         <div class="row"><button class="tinted wide" id="displayApply">应用屏幕设置</button></div>
-        <div class="hint" id="displayTip">128×64 SSD1306：方向修改立即生效并掉电保存；熄屏滑到 0 表示常亮。</div>
+        <div class="hint" id="displayTip">128×64 SSD1306：四档方向修改立即生效并保存（竖屏含顶部状态栏、对话区自动滚动与待机 Logo）；熄屏滑到 0 表示常亮；总开关同时关闭本机屏幕与全部灯光，重启保持。</div>
       </section>
 
       <section class="card">
@@ -958,7 +975,33 @@ const char ADMIN_PAGE_HTML[] = R"MOSS_HTML(
     </section>
     <section class="view-panel inactive" data-view-panel="tracking" aria-hidden="true" inert>
       <h2 class="section-title"><span class="no">04 /</span><span class="cn">人形追踪</span>TRACKING</h2>
-      <div class="grid"></div>
+      <div class="grid">
+        <!-- 人脸跟随（官方内测版）：PC 回传坐标 -> 设备端闭环跟随 -->
+        <section class="card">
+          <h3><span class="ico">☺</span> 人脸跟随 FACE FOLLOW</h3>
+          <div class="track-state" id="ffState"><span class="pulse"></span><span class="txt" id="ffStateTxt">未开启</span></div>
+          <div class="hint" style="margin:8px 0 4px">PC 端识别画面中的人脸并回传归一化坐标（TCP 18180），设备端闭环驱动云台平滑跟随；丢脸达到阈值后缓慢停止。与天眼推流、人形追踪互斥，默认开机不启动。</div>
+          <div class="srow"><span class="slabel">PC 连接地址</span><span class="svalue" id="ffUrl">—</span></div>
+          <div class="row">
+            <button class="primary wide" id="ffStart">启动服务</button>
+            <button class="wide" id="ffStop">停止服务</button>
+          </div>
+          <label for="ffKp">比例系数 Kp <span id="ffKpVal">2.40</span></label>
+          <input type="range" id="ffKp" min="0.1" max="8" step="0.05" value="2.4">
+          <label for="ffKd">微分系数 Kd <span id="ffKdVal">0.16</span></label>
+          <input type="range" id="ffKd" min="0" max="2" step="0.01" value="0.16">
+          <label for="ffLost">丢脸停止帧数 <span id="ffLostVal">6</span></label>
+          <input type="range" id="ffLost" min="4" max="10" step="1" value="6">
+          <label for="ffFps">预览回传帧率 <span id="ffFpsVal">5</span></label>
+          <input type="range" id="ffFps" min="1" max="10" step="1" value="5">
+          <div class="srow"><span class="slabel">垂直轴跟随</span><label class="switch"><input type="checkbox" id="ffTilt" checked><i></i></label></div>
+          <div class="row">
+            <button class="tinted wide" id="ffApply">应用并保存参数</button>
+            <button class="wide" id="ffReset">恢复默认</button>
+          </div>
+          <div class="hint" id="ffTip">状态：读取中…</div>
+        </section>
+      </div>
     </section>
     <section class="view-panel inactive" data-view-panel="gimbal" aria-hidden="true" inert>
       <h2 class="section-title"><span class="no">06 /</span><span class="cn">云台调整</span>GIMBAL</h2>
@@ -1332,9 +1375,9 @@ async function poll(){
   setConn(true);
   if(!window.__otaStatusLoaded){window.__otaStatusLoaded=true;refreshOtaStatus();}
   if(!wwLoaded) loadWakeWord();
-  if(!miscLoaded){ miscLoaded=true; loadDisplay(); loadMqtt(); loadTime(); }
-  // 追踪/时间/MQTT 状态每 5 次轮询刷新一次（约 10 秒），避免频繁请求
-  if((window.__pollCount=(window.__pollCount||0)+1)%5===0){ loadTrack(); loadTime(); loadMqtt(); }
+  if(!miscLoaded){ miscLoaded=true; loadDisplay(); loadMqtt(); loadTime(); loadFaceFollow(); loadSkyQuality(); loadMotorInfo(); }
+  // 追踪/时间/MQTT/人脸跟随状态每 5 次轮询刷新一次（约 10 秒），避免频繁请求
+  if((window.__pollCount=(window.__pollCount||0)+1)%5===0){ loadTrack(); loadTime(); loadMqtt(); loadFaceFollow(); loadMotorInfo(); }
   $('devState').textContent = STATE_NAMES[s.device_state] ?? ('状态 '+s.device_state);
   $('voice').textContent = s.voice_detected?'检测中':'无';
   $('ip').textContent = s.ip;
@@ -1510,6 +1553,42 @@ $('motorSpeed').oninput=e=>$('speedVal').textContent=e.target.value+' RPM';
 $('rotateBtn').onclick=()=>api('/api/motor',{axis,angle:+$('motorAngle').value,direction:dir,speed:+$('motorSpeed').value})
   ?.then(j=>j&&toast('电机转动中'));
 $('stopBtn').onclick=()=>api('/api/motor/stop',{axis})?.then(j=>j&&toast('已停止'));
+
+// ---- 云台对准阈值（双轴对准后自动停转，阈值可调 0.05°~2.0°）----
+let alignTouched=0;
+async function loadMotorInfo(){
+  const m = await api('/api/motor'); if(!m) return;
+  if(Date.now()-alignTouched>6000 && document.activeElement!==$('alignThr')){
+    const th = m.align_threshold_deg ?? 0.25;
+    $('alignThr').value = Math.round(th*100);
+    $('alignThrVal').textContent = th.toFixed(2)+'°';
+  }
+}
+$('alignThr').oninput=e=>{ alignTouched=Date.now(); $('alignThrVal').textContent=(+e.target.value/100).toFixed(2)+'°'; };
+$('alignThr').onchange=e=>{
+  alignTouched=Date.now();
+  api('/api/motor',{align_threshold_deg:+e.target.value/100})?.then(j=>{
+    if(j){ toast('对准阈值已设为 '+(+e.target.value/100).toFixed(2)+'°'); }
+  });
+};
+
+// ---- 天眼五档清晰度 ----
+const SKY_Q_LABEL=['极速','流畅','跟随同档','高清','超清'];
+async function loadSkyQuality(){
+  const s = await api('/api/skyeye'); if(!s) return;
+  const q = s.preset ?? 1;
+  setSeg('skyQualitySeg','data-q',q);
+  const eff = s.effective_fps ?? 0;
+  $('skyQVal').textContent = (s.preset_label || SKY_Q_LABEL[q] || '—')
+    + (s.running ? (' · ' + (eff>0 ? eff+'fps' : '无人观看自动停采')) : '');
+}
+$('skyQualitySeg').onclick=e=>{
+  const b=e.target.closest('button'); if(!b) return;
+  const q=+b.dataset.q; setSeg('skyQualitySeg','data-q',q);
+  api('/api/skyeye',{preset:q})?.then(j=>{
+    if(j){ toast('清晰度已切换：'+(j.preset_label||SKY_Q_LABEL[q])); loadSkyQuality(); }
+  });
+};
 
 // ---- 天眼 / 重启 ----
 // 自动弹窗偏好：默认开启，存 localStorage；关闭后只在卡片内嵌预览
@@ -1704,18 +1783,23 @@ $('timeSyncNow').onclick=()=>{
   });
 };
 
-// ---- OLED 屏幕方向 / 熄屏 ----
+// ---- OLED 屏幕方向 / 熄屏 / 屏幕+灯光总开关 ----
+let displayTouched=0;
 async function loadDisplay(){
   const d = await api('/api/display'); if(!d) return;
   displayInfo=d;
-  orient = d.orientation ?? 0;
+  orient = d.orientation ?? 1;
   setSeg('orientSeg','data-o',orient);
   const sec = d.idle_timeout_sec ?? 30;
-  $('idleTimeout').value = Math.min(300, sec);
-  $('idleTimeoutVal').textContent = sec===0 ? '常亮' : (sec>=300 ? '300 秒+' : sec+' 秒');
-  if(!d.oled) $('displayTip').textContent='未检测到 OLED（或初始化失败），方向/熄屏设置不可用。';
+  if(Date.now()-displayTouched>6000){
+    $('idleTimeout').value = Math.min(300, sec);
+    $('idleTimeoutVal').textContent = sec===0 ? '常亮' : (sec>=300 ? '300 秒+' : sec+' 秒');
+    $('masterAv').checked = d.master_on !== false;
+  }
+  if(!d.oled) $('displayTip').textContent='未检测到 OLED（或初始化失败），方向/熄屏设置不可用；总开关仍可控制灯光。';
 }
 function postDisplay(){
+  displayTouched=Date.now();
   api('/api/display',{orientation:orient, idle_timeout_sec:+$('idleTimeout').value})
     ?.then(j=>{ if(j){ toast('屏幕设置已应用'); loadDisplay(); } });
 }
@@ -1728,6 +1812,61 @@ $('idleTimeout').oninput=e=>{
   $('idleTimeoutVal').textContent = v===0 ? '常亮' : (v>=300 ? '300 秒+' : v+' 秒');
 };
 $('displayApply').onclick=postDisplay;
+$('masterAv').onchange=e=>{
+  const on=e.target.checked;
+  api('/api/display',{master_on:on})?.then(j=>{
+    if(j){ toast(on ? '已开启屏幕与全部灯光' : '已关闭屏幕与全部灯光（重启保持）'); loadDisplay(); }
+    else { e.target.checked=!on; }
+  });
+};
+
+// ---- 人脸跟随（PC 回传坐标 -> 设备端闭环）----
+function ffSlider(id,valId,fmt){
+  $(id).addEventListener('input',()=>{ $(valId).textContent=fmt(+$(id).value); });
+}
+ffSlider('ffKp','ffKpVal',v=>v.toFixed(2));
+ffSlider('ffKd','ffKdVal',v=>v.toFixed(2));
+ffSlider('ffLost','ffLostVal',v=>String(v));
+ffSlider('ffFps','ffFpsVal',v=>String(v));
+let ffTouched=0;
+async function loadFaceFollow(){
+  const f = await api('/api/face-follow'); if(!f) return;
+  const live=!!f.running;
+  $('ffState').classList.toggle('live',live);
+  $('ffStateTxt').textContent = live
+    ? (f.client_connected ? (f.has_face ? '跟随中 · 已锁定人脸' : '已连接 · 等待人脸') : '服务运行中 · 等待 PC 连接')
+    : '未开启';
+  $('ffUrl').textContent = 'moss-follow.local:18180（'+(f.url||'—')+'）';
+  if(Date.now()-ffTouched>6000){
+    $('ffKp').value = f.kp ?? 2.4; $('ffKpVal').textContent = (+(f.kp ?? 2.4)).toFixed(2);
+    $('ffKd').value = f.kd ?? 0.16; $('ffKdVal').textContent = (+(f.kd ?? 0.16)).toFixed(2);
+    $('ffLost').value = f.lost_frames ?? 6; $('ffLostVal').textContent = String(f.lost_frames ?? 6);
+    $('ffFps').value = f.preview_fps ?? 5; $('ffFpsVal').textContent = String(f.preview_fps ?? 5);
+    $('ffTilt').checked = f.tilt_enabled !== false;
+  }
+  $('ffTip').textContent = '状态：'+(live ? ('运行中 · 丢脸 '+(f.missed??0)+'/'+(f.lost_frames??6)+' 帧 · 角度 '+(f.angle_h??0).toFixed(1)+'° / '+(f.angle_v??0).toFixed(1)+'°')
+                                   : '未运行（与天眼推流 / 人形追踪互斥）')
+    + ' · 参数版本 v'+(f.config_version??1);
+}
+$('ffStart').onclick=()=>api('/api/face-follow',{start:true})?.then(j=>{
+  if(j){ toast('人脸跟随服务已启动'); loadFaceFollow(); }
+  else { toast('启动失败：请先关闭天眼或人形追踪'); loadFaceFollow(); }
+});
+$('ffStop').onclick=()=>api('/api/face-follow',{start:false})?.then(j=>{
+  if(j){ toast('人脸跟随服务已停止'); loadFaceFollow(); }
+});
+$('ffApply').onclick=()=>{
+  ffTouched=Date.now();
+  api('/api/face-follow',{
+    kp:+$('ffKp').value, kd:+$('ffKd').value,
+    lost_frames:+$('ffLost').value, preview_fps:+$('ffFps').value,
+    tilt_enabled:$('ffTilt').checked
+  })?.then(j=>{ if(j){ toast('跟随参数已保存并生效'); loadFaceFollow(); } });
+};
+$('ffReset').onclick=()=>{
+  if(!confirm('恢复人脸跟随即出厂默认参数？')) return;
+  api('/api/face-follow',{reset:true})?.then(j=>{ if(j){ toast('已恢复默认参数'); ffTouched=0; loadFaceFollow(); } });
+};
 
 // ---- Home Assistant / MQTT ----
 async function loadMqtt(){

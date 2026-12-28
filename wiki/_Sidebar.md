@@ -23,6 +23,7 @@
 - [天眼 MJPEG 推流](SkyEye-Streaming)
 - [自定义唤醒词](Wake-Word)
 - [人形追踪](Person-Tracking)
+- [人脸跟随](Face-Follow)
 - [REST API 参考](REST-API)
 - [日志与设备状态查询](Logs-and-Status)
 - [Home Assistant 接入](Home-Assistant)

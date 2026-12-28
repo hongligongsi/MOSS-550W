@@ -10,11 +10,13 @@
 #define SKYEYE_STREAM_H
 
 #include "camera_ov2640.h"
+#include "skyeye_presets.h"
 #include <esp_err.h>
 #include <esp_http_server.h>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string>
 
 class SkyEyeStreamServer {
@@ -29,12 +31,27 @@ public:
     // 停止服务并断开所有客户端。线程安全，可从 MCP 或 Web 后台调用。
     void Stop();
 
+    // ---- 五档清晰度（极速 / 流畅 / 跟随同档 / 高清 / 超清）----
+    // 运行时切换立即生效并写入 NVS；未启动时调用仅保存，下次 Start 生效。
+    // preset 取值见 skyeye_presets::Preset（0..4），越界返回 ESP_ERR_INVALID_ARG。
+    esp_err_t SetQualityPreset(int preset);
+    int GetQualityPreset() const { return preset_.load(std::memory_order_acquire); }
+    // 当前实际帧间隔（毫秒）
+    uint32_t GetFrameIntervalMs() const {
+        return frame_interval_ms_.load(std::memory_order_acquire);
+    }
+    // 当前有效采集帧率：无人观看（clients=0）时不抓帧，返回 0（自动降速至停采）
+    int GetEffectiveFps() const;
+
     bool IsRunning() const { return running_.load(std::memory_order_acquire); }
     size_t GetClientCount() const { return client_count_.load(std::memory_order_acquire); }
     uint16_t GetPort() const { return port_; }
 
     // 返回当前最佳访问地址；未获取到 IP 时回退到 http://moss-admin.local/。
     std::string GetAccessUrl() const;
+
+    // 完整状态 JSON（/status 与后台 /api/status 共用）
+    std::string BuildStatusJson() const;
 
 private:
     SkyEyeStreamServer() = default;
@@ -46,13 +63,23 @@ private:
     static esp_err_t HandleStream(httpd_req_t* req);
     static esp_err_t HandleSnapshot(httpd_req_t* req);
     static esp_err_t HandleStatus(httpd_req_t* req);
+    static esp_err_t HandleQuality(httpd_req_t* req);
+
+    // 把档位应用到摄像头并更新帧间隔（调用方须持 preset_mutex_）
+    esp_err_t ApplyPresetLocked(int preset);
+    void LoadSavedPreset();
+    void SavePreset(int preset) const;
 
     httpd_handle_t server_ = nullptr;
     Ov2640Camera* camera_ = nullptr;
     std::atomic<bool> running_{false};
     std::atomic<size_t> client_count_{0};
     uint16_t port_ = 80;
-    uint32_t frame_interval_ms_ = 100;
+    std::atomic<uint32_t> frame_interval_ms_{100};
+    std::atomic<int> preset_{skyeye_presets::kDefaultPreset};
+    mutable std::mutex preset_mutex_;   // 保护摄像头参数切换与资源应用
+    uint64_t frames_sent_ = 0;          // 成功发出的帧计数（/status 统计）
+    uint64_t stale_reclaims_ = 0;       // 自动回收的僵死/断开连接数
     bool mdns_service_added_ = false;
 };
 

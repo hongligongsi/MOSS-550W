@@ -53,6 +53,15 @@ EXPECTED_TOOLS = {
     "self.system.announce_time",
     "self.system.verifyUserPwd",
     "self.system.set_wake_word",
+    # v3.2.0 官方内测能力：对准阈值 / 天眼清晰度 / 屏幕灯光总开关 / 人脸跟随 5
+    "self.motion.set_align_threshold",
+    "self.SkyEye.set_quality",
+    "self.device.set_av",
+    "self.FaceFollow.start",
+    "self.FaceFollow.stop",
+    "self.FaceFollow.get_status",
+    "self.FaceFollow.set_params",
+    "self.FaceFollow.reset_params",
 }
 
 BUILTIN_TOOLS = {
@@ -76,7 +85,7 @@ def read(p: Path) -> str:
 
 def main() -> int:
     tool_files = sorted(TOOLS.glob("*.cc"))
-    check(len(tool_files) == 5, f"应存在 5 个 MCP 工具源文件，实际 {len(tool_files)}")
+    check(len(tool_files) == 6, f"应存在 6 个 MCP 工具源文件，实际 {len(tool_files)}")
 
     found = []
     for p in tool_files:
@@ -86,7 +95,8 @@ def main() -> int:
         # 描述与回调完整性：每个 AddTool 后面应能匹配到 -> ToolResult
         calls = list(re.finditer(r'AddTool\(\s*"([^"]+)"', text))
         for m in calls:
-            tail = text[m.start():m.start() + 900]
+            # 描述可能较长（新增工具描述含多行参数说明），窗口放宽到 2200 字符
+            tail = text[m.start():m.start() + 2200]
             check("-> ToolResult" in tail, f"{m.group(1)} 缺少 ToolResult 回调")
             check("）-> ToolResult" in tail or ") -> ToolResult" in tail,
                   f"{m.group(1)} 回调格式异常")
@@ -190,10 +200,30 @@ def main() -> int:
                 'id="mqttEnabled"', 'id="mqttHost"', 'id="mqttPort"',
                 'id="mqttPass"', 'id="mqttPrefix"', 'id="mqttSave"'):
         check(dom in admin_html, f"后台页面缺少控件 {dom}")
+    # ---- v3.2.0 官方内测能力静态契约（后台接口 + 页面控件 + 持久化命名空间）----
+    for route in ('"/api/face-follow"', '"/api/skyeye"', '"/api/motor"'):
+        check(admin_cc.count(route) >= 2, f"后台路由 {route} 应同时注册 GET 与 POST（或 GET+POST）")
+    for fn in ("HandleFaceFollowGet", "HandleFaceFollowPost", "HandleSkyEyeGet",
+               "HandleMotorGet"):
+        check(fn in admin_cc, f"缺少后台处理函数 {fn}")
+    for ns in ('"moss_sw"', '"moss_face"'):
+        check(ns in admin_cc, f"恢复出厂命名空间白名单缺少 {ns}")
+    for dom in ('id="skyQualitySeg"', 'id="masterAv"', 'id="orientSeg"',
+                'id="ffStart"', 'id="ffStop"', 'id="ffApply"', 'id="ffReset"',
+                'id="alignThr"'):
+        check(dom in admin_html, f"后台页面缺少控件 {dom}")
+    check("DeviceSwitches::GetInstance().Init()" in board_src,
+          "板级构造应初始化屏幕+灯光总开关")
+    check("RegisterFaceFollowTools()" in board_src and "RegisterDeviceSwitchTools()" in board_src,
+          "板级应注册人脸跟随与设备总开关 MCP 工具")
+    check((BOARD / "face_follow.cc").exists() and (BOARD / "device_switches.cc").exists(),
+          "缺少 face_follow / device_switches 实现文件")
+
     # 文档同步
     wiki = ROOT.parent / "wiki"
     rest_md = read(wiki / "REST-API.md")
-    for ep in ("/api/time", "/api/display", "/api/mqtt"):
+    for ep in ("/api/time", "/api/display", "/api/mqtt", "/api/skyeye",
+               "/api/face-follow", "/api/motor"):
         check(ep in rest_md, f"wiki/REST-API.md 缺少 {ep} 说明")
     check((wiki / "Home-Assistant.md").exists(), "缺少 Home Assistant 接入文档")
 

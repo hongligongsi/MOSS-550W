@@ -14,6 +14,8 @@
 #include "../mcp_log.h"
 #include "../action_guard.h"
 #include "../skyeye_stream.h"
+#include "../skyeye_presets.h"
+#include "../camera_config.h"
 #include "../person_track.h"
 #include "../ws2812_led.h"
 
@@ -199,6 +201,42 @@ void RegisterSkyEyeTools() {
                                          "请先调用 self.SkyEye.start，再用本工具获取视频地址");
             }
             return stream.GetAccessUrl() + "stream";
+        });
+
+    // ---- 天眼五档清晰度（极速 / 流畅 / 跟随同档 / 高清 / 超清），随时切换 ----
+    mcp.AddTool("self.SkyEye.set_quality",
+        "切换天眼图传清晰度档位（立即生效并保存）。preset 可选：fast/极速(0) 帧率最高省带宽、"
+        "smooth/流畅(1) 日常均衡、follow/跟随同档(2) 跟随摄像头配置、hd/高清(3)、ultra/超清(4) 画质最好",
+        PropertyList({ Property("preset", kPropertyTypeString, std::string("")) }),
+        [](const PropertyList& p) -> ToolResult {
+            CHECK_RESTRICTED()
+            const int64_t t0 = McpUptimeMs();
+            const std::string name = mcp_logic::Trim(p["preset"].value<std::string>());
+            int id = -1;
+            if (!skyeye_presets::Parse(name, id)) {
+                McpLogCall("self.SkyEye.set_quality", "invalid: " + name, false,
+                           static_cast<int>(McpUptimeMs() - t0));
+                return mcp_err::WithHint(mcp_err::kInvalidParam,
+                    "清晰度档位无效：" + name,
+                    "可选 fast(极速) / smooth(流畅) / follow(跟随同档) / hd(高清) / ultra(超清)");
+            }
+            auto& stream = SkyEyeStreamServer::GetInstance();
+            esp_err_t err = stream.SetQualityPreset(id);
+            const bool ok = err == ESP_OK;
+            McpLogCall("self.SkyEye.set_quality",
+                       std::string(skyeye_presets::Key(id)) + "#" + std::to_string(id),
+                       ok, static_cast<int>(McpUptimeMs() - t0));
+            if (!ok) {
+                return mcp_err::WithHint(mcp_err::kInternal, "清晰度切换失败",
+                                         "摄像头可能被其它任务占用，请稍后重试");
+            }
+            const auto eff = skyeye_presets::Resolve(id, CameraConfig::GetInstance().Get());
+            char buf[160];
+            snprintf(buf, sizeof(buf),
+                     "已切换到清晰度「%s」：分辨率档 %d，%d fps，JPEG 质量 %d%s",
+                     skyeye_presets::Label(id), eff.resolution, eff.fps, eff.quality,
+                     stream.IsRunning() ? "（立即生效）" : "（天眼未运行，下次开启生效）");
+            return std::string(buf);
         });
 
     // ---- 人形追踪：本地 YOLO 行人检测 + 卡尔曼跟踪 + 闭环 PID 云台 ----

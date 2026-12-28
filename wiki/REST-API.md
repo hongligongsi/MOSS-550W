@@ -83,7 +83,18 @@ Web 管理后台监听 `:8080`，所有控制接口使用 POST 和 JSON。
 | `heap_total_kb` | int | 堆总量 KB（`MALLOC_CAP_8BIT`），作为 free/total 真实分母，供前端环形表使用 |
 | `heap_min_kb` | int | 历史最低空闲堆 KB |
 
-`motor` 对象的 `horizontal`（度，0–360）与 `vertical`（度，±90）驱动后台双轴刻度罗盘指针；`busy` / `horizontal_busy` / `vertical_busy` / `rpm` 为扩展字段，客户端可忽略。
+`motor` 对象的 `horizontal`（度，0–360）与 `vertical`（度，±90）驱动后台双轴刻度罗盘指针；`busy` / `horizontal_busy` / `vertical_busy` / `rpm` / `align_threshold_deg` 为扩展字段，客户端可忽略。
+
+v3.2.0 新增状态字段（客户端可忽略）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `skyeye_preset` / `skyeye_preset_key` / `skyeye_preset_label` | int/string/string | 天眼当前清晰度档位与名称 |
+| `skyeye_effective_fps` | int | 当前有效采集帧率；无人观看时为 `0`（自动停采） |
+| `skyeye_frame_interval_ms` | int | 当前帧间隔毫秒 |
+| `display` | object | `{oled, orientation, orientation_name, orientation_label, portrait, screen_on, idle_timeout_sec, master_on}` |
+| `av_on` | bool | 屏幕 + 灯光总开关状态 |
+| `face_follow` | object | 人脸跟随服务状态（字段同 `GET /api/face-follow`） |
 
 ## GET /api/wakeword
 
@@ -181,9 +192,24 @@ pulse        一次性脉冲（播放后自动回到设备状态灯效；副链�
 | 1 | 呼吸 |
 | 2 | 常亮 |
 
+## GET /api/motor
+
+查询云台当前状态（v3.2.0 起）：
+
+```json
+{
+  "ok": true,
+  "horizontal": 12.5,
+  "vertical": -3.2,
+  "busy": false,
+  "rpm": 5,
+  "align_threshold_deg": 0.25
+}
+```
+
 ## POST /api/motor
 
-转动云台：
+转动云台或设置双轴对准自动停转阈值（v3.2.0 起）：
 
 ```json
 {
@@ -200,6 +226,9 @@ pulse        一次性脉冲（播放后自动回到设备状态灯效；副链�
 | `angle` | 目标角度或相对角度，按当前实现解释 |
 | `direction` | `-1` 或 `1` |
 | `speed` | 转速等级 |
+| `align_threshold_deg` | 可选，`0.05..2.0`（度），双轴对准自动停转阈值；只传该字段时不旋转，仅保存阈值并立即生效（NVS `moss_motor`） |
+
+v3.2.0 电机行为：浮点角度增量（残留累积，避免小角度丢步）、平滑启停（边缘拍间隔按余弦曲线拉长）、垂直轴 ±90° 软件限位（相对复位基准）、目标角度差 ≤ 阈值时跳过该轴并断电防空转。
 
 ## POST /api/motor/stop
 
@@ -209,17 +238,119 @@ pulse        一次性脉冲（播放后自动回到设备状态灯效；副链�
 {}
 ```
 
-## POST /api/skyeye
+## GET /api/skyeye
 
-启动或停止天眼：
+返回天眼推流完整状态（v3.2.0 起），等同推流端 `/status` 并附带五档清晰度列表：
 
 ```json
 {
-  "running": true
+  "ok": true,
+  "running": true,
+  "clients": 1,
+  "port": 80,
+  "preset": 3,
+  "preset_key": "hd",
+  "preset_label": "高清",
+  "resolution": 2,
+  "width": 800,
+  "height": 600,
+  "fps": 12,
+  "frame_interval_ms": 83,
+  "effective_fps": 12,
+  "idle": false,
+  "presets": [
+    {"id":0,"key":"fast","label":"极速"},
+    {"id":1,"key":"smooth","label":"流畅"},
+    {"id":2,"key":"follow","label":"跟随同档"},
+    {"id":3,"key":"hd","label":"高清"},
+    {"id":4,"key":"ultra","label":"超清"}
+  ]
 }
 ```
 
-启动时天眼红灯设置为常亮，停止时渐灭。启动失败（摄像头不可用或 80 端口被占用）返回 `ok:false`，不会进入运行状态。
+## POST /api/skyeye
+
+启动或停止天眼，和/或切换清晰度档位（v3.2.0 起支持 `preset`）：
+
+```json
+{ "preset": "hd" }
+```
+
+```json
+{ "start": true, "preset": 1 }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `start` | `true` 启动 / `false` 停止 |
+| `preset` | 可选，`fast`(0) / `smooth`(1) / `follow`(2) / `hd`(3) / `ultra`(4)，也接受中文名或 `0..4` 数字 |
+
+- 五档清晰度随时切换、立即生效并保存到 NVS（`moss_cam/sky_preset`），重启保持；
+- 响应为 `/api/skyeye` GET 的完整状态加 `message`；
+- 启动时天眼红灯设置为常亮，停止时渐灭。启动失败（摄像头不可用或 80 端口被占用）返回错误，不会进入运行状态；停止时若仍有观看客户端连接会拒绝并提示先关闭页面。
+
+## GET / POST /api/face-follow
+
+人脸跟随服务（TCP `18180`）的状态与参数（v3.2.0 新增）。
+
+**GET /api/face-follow** 返回：
+
+```json
+{
+  "ok": true,
+  "running": true,
+  "client_connected": true,
+  "has_face": true,
+  "missed": 0,
+  "port": 18180,
+  "url": "192.168.1.100:18180",
+  "angle_h": 12.3,
+  "angle_v": -4.5,
+  "err_h": 0.02,
+  "err_v": -0.01,
+  "kp": 2.4,
+  "ki": 0.1,
+  "kd": 0.16,
+  "deadzone": 0.04,
+  "max_rate_dps": 60,
+  "max_step_deg": 8,
+  "limit_pan_deg": 120,
+  "limit_tilt_deg": 90,
+  "lost_frames": 6,
+  "preview_fps": 5,
+  "tilt_enabled": true,
+  "mirror": false,
+  "config_version": 1
+}
+```
+
+**POST /api/face-follow** 字段可组合：
+
+```json
+{ "start": true }
+```
+
+```json
+{ "kp": 2.4, "kd": 0.16, "lost_frames": 6, "preview_fps": 5, "tilt_enabled": true, "mirror": false }
+```
+
+```json
+{ "reset": true }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `start` | `true` 启动 / `false` 停止；与天眼推流、人形追踪、本地 OTA 互斥，冲突时返回 `409` |
+| `kp` `ki` `kd` | PID 增益（钳位后保存） |
+| `deadzone` | 中心死区（归一化误差，0–0.25） |
+| `max_rate_dps` `max_step_deg` | 最大角速度 / 单帧最大转角 |
+| `limit_pan_deg` `limit_tilt_deg` | 水平 / 垂直软限位 |
+| `lost_frames` | 丢脸几帧后缓慢停止（4–10） |
+| `preview_fps` | 设备回传 PC 预览帧率（1–10） |
+| `tilt_enabled` `mirror` | 垂直轴跟随 / 预览镜像 |
+| `reset` | `true` 恢复默认参数 |
+
+参数写入 NVS（`moss_face`），带配置版本号；版本变化时自动重置为新默认参数。PC 端连接协议详见 [人脸跟随](Face-Follow)。
 
 ## POST /api/reboot
 
@@ -245,8 +376,10 @@ pulse        一次性脉冲（播放后自动回到设备状态灯效；副链�
 | --- | --- |
 | `admin` | 后台口令回到 `moss-550w`，清除只读 / 仅局域网限制 |
 | `moss_ww` | 唤醒词与阈值 |
-| `moss_cam` | 相机分辨率 / 帧率 / 画质 |
-| `moss_motor` | 电机速度、姿态预设与基准角 |
+| `moss_cam` | 相机分辨率 / 帧率 / 画质 / 天眼清晰度档位 |
+| `moss_motor` | 电机速度、姿态预设、基准角、对准阈值 |
+| `moss_sw` | 屏幕 + 灯光总开关状态 |
+| `moss_face` | 人脸跟随参数（回到默认跟随参数） |
 | `moss_time` | 时区、NTP 服务器与自动校时开关 |
 | `moss_mqtt` | MQTT Broker 与 Discovery 设置 |
 | `moss_disp` | OLED 显示方向与熄屏时间 |
@@ -505,7 +638,7 @@ curl -X POST http://<设备IP>:8080/api/led \
 
 ## GET / POST /api/display
 
-OLED 方向与无操作熄屏设置。
+OLED 方向、无操作熄屏与屏幕 + 灯光总开关设置（v3.2.0 起方向改为官方四档）。
 
 **GET /api/display** 返回：
 
@@ -513,24 +646,34 @@ OLED 方向与无操作熄屏设置。
 {
   "ok": true,
   "oled": true,
-  "orientation": 0,
-  "orientation_name": "normal",
+  "orientation": 1,
+  "orientation_name": "landscape",
+  "orientation_label": "横屏",
+  "portrait": false,
   "idle_timeout_sec": 30,
-  "screen_on": true
+  "screen_on": true,
+  "master_on": true
 }
 ```
 
-- `orientation`：`0` 正常、`1` 180° 翻转、`2` 左右镜像、`3` 上下镜像（SSD1306 仅支持镜像/翻转，不支持 90° 旋转）；
+- `orientation`：`0` 竖屏、`1` 横屏（默认）、`2` 竖屏翻转 180°、`3` 横屏翻转 180°（竖屏两档由软件旋转到 64×128 逻辑画布，含顶部状态栏 / 对话区滚动 / 待机 Logo；改方向需重启生效的说法按官方内测版为保存生效）；
+- `orientation_name` / `orientation_label` / `portrait`：方向英文键、中文名与是否竖屏；
 - `idle_timeout_sec`：`0` 表示常亮，否则 `5..3600` 秒，默认 `30`；
-- `oled=false` 表示 OLED 初始化失败（降级为 NoDisplay），此时写操作返回 `503`。
+- `screen_on`：当前屏幕是否点亮（受熄屏与总开关共同影响）；
+- `master_on`：屏幕 + 灯光总开关状态（关闭时 OLED 熄灭、状态灯带与眼睛灯带全部熄灭，重启保持）；
+- `oled=false` 表示 OLED 初始化失败（降级为 NoDisplay），此时方向/熄屏写操作返回 `503`，`master_on` 仍可控制灯光。
 
-**POST /api/display**（可只传一个字段）：
+**POST /api/display**（可只传其中字段）：
 
 ```json
-{ "orientation": 1, "idle_timeout_sec": 60 }
+{ "orientation": 0, "idle_timeout_sec": 60 }
 ```
 
-修改立即写 SSD1306（`esp_lcd_panel_mirror` + 强制整屏重刷）并持久化到 NVS（`moss_disp`）。
+```json
+{ "master_on": false }
+```
+
+修改立即生效并持久化到 NVS（方向/熄屏 `moss_disp`，总开关 `moss_sw`）。总开关只关闭本机屏幕与灯光，不会影响智能家居灯具。
 
 ## GET / POST /api/mqtt
 

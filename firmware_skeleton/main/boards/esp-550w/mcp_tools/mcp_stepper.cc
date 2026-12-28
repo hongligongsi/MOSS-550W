@@ -360,5 +360,23 @@ void RegisterStepperTools() {
             return std::string("姿态预设已删除：" + name);
         });
 
-    ESP_LOGI("McpStepper", "姿态控制 14 个工具已注册");
+    // 15. set_align_threshold —— 设置双轴对准自动停转阈值（官方内测版：阈值可调）
+    // 当目标角度差小于阈值时视为已对准：跳过该轴并断电，避免电机空转抖动。
+    mcp.AddTool("self.motion.set_align_threshold",
+        "设置云台双轴对准自动停转阈值（度）。目标角度差小于该阈值时视为已对准，自动停止该轴并断电防空转；"
+        "threshold_x100 为阈值×100，范围 5-200（即 0.05°-2.0°，默认 25 = 0.25°）",
+        PropertyList({ Property("threshold_x100", kPropertyTypeInteger, 25, 5, 200) }),
+        [&motor](const PropertyList& p) -> ToolResult {
+            const int64_t t0 = McpUptimeMs();
+            const float deg = p["threshold_x100"].value<int>() / 100.0f;
+            motor.SetAlignThresholdDeg(deg);
+            McpLogCall("self.motion.set_align_threshold",
+                       "deg=" + std::to_string(deg), true, ElapsedMs(t0));
+            char buf[96];
+            snprintf(buf, sizeof(buf),
+                     "对准自动停转阈值已设为 %.2f°（已保存，重启保持）", motor.GetAlignThresholdDeg());
+            return std::string(buf);
+        });
+
+    ESP_LOGI("McpStepper", "姿态控制 15 个工具已注册");
 }

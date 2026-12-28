@@ -45,7 +45,8 @@ public:
     // 返回当前活跃实例；OLED 初始化失败（NoDisplay）时为 nullptr
     static MossOledDisplay* GetActive();
 
-    // 方向：0 正常 / 1 180°翻转 / 2 左右镜像 / 3 上下镜像（见 net_config_logic.h）
+    // 方向（官方四档）：0 竖屏 / 1 横屏 / 2 竖屏翻转 180° / 3 横屏翻转 180°
+    // 见 net_config_logic.h 的 display_logic
     int GetOrientation() const;
     void SetOrientation(int mode);      // 立即写 SSD1306 并保存 NVS
 
@@ -54,6 +55,11 @@ public:
     void SetIdleTimeoutSec(int sec);    // 立即生效并保存 NVS，同时唤醒一次屏幕
 
     bool IsScreenOn() const;
+
+    // ---- 屏幕 + 灯光总开关（由 DeviceSwitches 调用，持久化也在那边）----
+    // 关闭后强制熄屏并停止渲染；重新打开后自动唤醒并整屏重绘。
+    void SetMasterEnabled(bool enabled);
+    bool IsMasterEnabled() const;
 
 private:
     // Display 基类要求：外部若用 DisplayLockGuard 也会走这里
@@ -77,9 +83,16 @@ private:
     int last_mood_ = -1;
     void UpdateInfoLocked(bool force);      // 刷新时间/温度/电量/IP 缓存
     Mood ComputeMoodLocked(bool& state_changed);
+    float BlinkAmountLocked(Mood mood, int64_t now_ms); // 眨眼状态机（横/竖屏共用）
     void RenderLocked();
     void RenderInfoLocked(int64_t now_ms);
     void RenderEyesLocked(Mood mood, int64_t now_ms);
+    // ---- 竖屏（64×128 逻辑画布）专用渲染 ----
+    void RenderPortraitLocked(Mood mood, int64_t now_ms);
+    void RenderPortraitTopBarLocked();
+    void RenderPortraitEyesLocked(Mood mood, int64_t now_ms);
+    void RenderPortraitChatLocked(int64_t now_ms);
+    void RenderPortraitLogoLocked(int64_t now_ms);
     void RenderIconBatteryLocked(int x, int y, int percent);
     void FlushLocked();
 
@@ -118,6 +131,7 @@ private:
     bool screen_on_ = true;
     bool wake_requested_ = true;
     bool power_save_ = false;
+    bool master_enabled_ = true;     // 屏幕+灯光总开关中的屏幕使能位
     bool dirty_ = true;
     int64_t last_activity_ms_ = 0;
     int last_state_ = -1;
@@ -125,6 +139,12 @@ private:
     bool last_has_target_ = false;
     bool last_alert_ = false;
     std::string emotion_;
+    // 对话区文本（仅保留 ASCII 可显示字符；竖屏长文本按时间水平滚动）
+    char chat_text_[192] = "";
+    int64_t chat_timestamp_ms_ = 0;
+    // 逻辑画布尺寸：横屏 128×64，竖屏 64×128（SetPixel 负责软件旋转映射到显存）
+    int canvas_w_ = 128;
+    int canvas_h_ = 64;
 
     // ---- 表情动画平滑状态（跨帧插值，让眼睛/瞳孔运动更自然）----
     float gaze_x_ = 0.0f;   // 当前瞳孔偏移 X（像素，平滑后）

@@ -55,17 +55,24 @@ inline std::string BuildPosixTz(int offset_min) {
 
 namespace display_logic {
 
-constexpr int kOrientNormal = 0;    // 正常
-constexpr int kOrientRot180 = 1;    // 180° 翻转（X+Y 同时镜像）
-constexpr int kOrientMirrorX = 2;   // 左右镜像
-constexpr int kOrientMirrorY = 3;   // 上下镜像
+// 四档屏幕方向（与官方内测版枚举一致）：
+//   0 = 竖屏（逻辑画布 64×128，顺时针旋转 90° 写入 128×64 显存）
+//   1 = 横屏（逻辑画布 128×64，默认）
+//   2 = 竖屏翻转 180°（逻辑画布 64×128，逆时针旋转 90°）
+//   3 = 横屏翻转 180°（逻辑画布 128×64，硬件段/COM 同时翻转）
+// 默认保持横屏（1），兼容现有外壳装配与旧版默认显示；可在后台切到竖屏。
+constexpr int kOrientPortrait = 0;       // 竖屏
+constexpr int kOrientLandscape = 1;      // 横屏（默认）
+constexpr int kOrientPortraitFlip = 2;   // 竖屏翻转 180°
+constexpr int kOrientLandscapeFlip = 3;  // 横屏翻转 180°
+constexpr int kDefaultOrientation = kOrientLandscape;
 constexpr int kDefaultIdleSec = 30; // 无操作 30s 熄屏
 constexpr int kMinIdleSec = 5;      // 非 0 时最短 5s
 constexpr int kMaxIdleSec = 3600;   // 最长 1h
 constexpr int kNeverIdleSec = 0;    // 0 = 常亮不熄屏
 
 inline bool IsValidOrientation(int mode) {
-    return mode >= kOrientNormal && mode <= kOrientMirrorY;
+    return mode >= kOrientPortrait && mode <= kOrientLandscapeFlip;
 }
 
 inline bool IsValidIdleTimeout(int sec) {
@@ -74,25 +81,42 @@ inline bool IsValidIdleTimeout(int sec) {
 
 inline const char* OrientationName(int mode) {
     switch (mode) {
-        case kOrientNormal:  return "normal";
-        case kOrientRot180:  return "rot180";
-        case kOrientMirrorX: return "mirror_x";
-        case kOrientMirrorY: return "mirror_y";
-        default:             return "unknown";
+        case kOrientPortrait:      return "portrait";
+        case kOrientLandscape:     return "landscape";
+        case kOrientPortraitFlip:  return "portrait_flip";
+        case kOrientLandscapeFlip: return "landscape_flip";
+        default:                   return "unknown";
     }
 }
 
-// 方向 -> SSD1306 mirror_x/mirror_y 两个硬件开关
-inline void OrientationToMirror(int mode, bool& mirror_x, bool& mirror_y) {
-    mirror_x = (mode == kOrientRot180 || mode == kOrientMirrorX);
-    mirror_y = (mode == kOrientRot180 || mode == kOrientMirrorY);
+// 中文展示名（后台 / 状态 JSON 可读输出）
+inline const char* OrientationLabel(int mode) {
+    switch (mode) {
+        case kOrientPortrait:      return "竖屏";
+        case kOrientLandscape:     return "横屏";
+        case kOrientPortraitFlip:  return "竖屏翻转 180°";
+        case kOrientLandscapeFlip: return "横屏翻转 180°";
+        default:                   return "未知";
+    }
 }
 
+// 是否竖屏逻辑画布（宽 64 高 128）；竖屏方向由软件旋转映射到显存
+inline bool IsPortrait(int mode) {
+    return mode == kOrientPortrait || mode == kOrientPortraitFlip;
+}
+
+// 方向 -> SSD1306 硬件 mirror_x/mirror_y：
+// 只有「横屏翻转 180°」使用硬件双镜像；竖屏两档由软件旋转完成方向，
+// 硬件镜像保持关闭，避免和软件旋转叠加产生错位。
+inline void OrientationToMirror(int mode, bool& mirror_x, bool& mirror_y) {
+    const bool flip = (mode == kOrientLandscapeFlip);
+    mirror_x = flip;
+    mirror_y = flip;
+}
+
+// 硬件镜像位 -> 方向：非对称镜像属旧版遗留，统一归并为横屏系列
 inline int MirrorToOrientation(bool mirror_x, bool mirror_y) {
-    if (mirror_x && mirror_y) return kOrientRot180;
-    if (mirror_x) return kOrientMirrorX;
-    if (mirror_y) return kOrientMirrorY;
-    return kOrientNormal;
+    return (mirror_x || mirror_y) ? kOrientLandscapeFlip : kOrientLandscape;
 }
 
 }  // namespace display_logic

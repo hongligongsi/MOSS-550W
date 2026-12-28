@@ -26,7 +26,12 @@ GimbalPid::GimbalPid()
       kd_(TRACK_PID_KD),
       deadzone_(TRACK_PID_DEADZONE),
       h_sign_(TRACK_PAN_SIGN >= 0 ? 1 : -1),
-      v_sign_(TRACK_TILT_SIGN >= 0 ? 1 : -1) {}
+      v_sign_(TRACK_TILT_SIGN >= 0 ? 1 : -1),
+      rate_max_(TRACK_PID_RATE_MAX),
+      out_max_(TRACK_PID_OUT_MAX),
+      min_step_(TRACK_PID_MIN_STEP_DEG),
+      pan_limit_(TRACK_PAN_LIMIT_DEG),
+      tilt_limit_(TRACK_TILT_LIMIT_DEG) {}
 
 void GimbalPid::Reset() {
     integral_x_ = integral_y_ = 0.0f;
@@ -44,6 +49,15 @@ void GimbalPid::SetGains(float kp, float ki, float kd) {
 
 void GimbalPid::SetDeadzone(float dz) {
     deadzone_ = Clamp(dz, 0.0f, 0.3f);
+}
+
+void GimbalPid::SetLimits(float rate_max_dps, float out_max_deg, float min_step_deg,
+                          float pan_limit_deg, float tilt_limit_deg) {
+    rate_max_ = Clamp(rate_max_dps, 5.0f, 180.0f);
+    out_max_ = Clamp(out_max_deg, 0.1f, 30.0f);
+    min_step_ = Clamp(min_step_deg, 0.05f, 2.0f);
+    pan_limit_ = Clamp(pan_limit_deg, 10.0f, 180.0f);
+    tilt_limit_ = Clamp(tilt_limit_deg, 10.0f, 90.0f);
 }
 
 // ============================================================================
@@ -103,7 +117,7 @@ float GimbalPid::ComputeAxis(float raw_err, float fov_deg, float cur_deg, float 
     // ---- 速度式 PID 输出（度/秒）----
     float rate = kp_ * e + ki_ * integral_next + d_term;
     const float rate_unclamped = rate;
-    rate = Clamp(rate, -TRACK_PID_RATE_MAX, TRACK_PID_RATE_MAX);
+    rate = Clamp(rate, -rate_max_, rate_max_);
     saturated = (rate != rate_unclamped);
 
     // 条件积分：饱和且误差仍在向饱和方向推时冻结积分；反向误差允许退出饱和
@@ -112,7 +126,7 @@ float GimbalPid::ComputeAxis(float raw_err, float fov_deg, float cur_deg, float 
     if (!pushing_saturation) integral = integral_next;
 
     // ---- 单帧角度增量（限幅）----
-    float delta = Clamp(rate * dt, -TRACK_PID_OUT_MAX, TRACK_PID_OUT_MAX);
+    float delta = Clamp(rate * dt, -out_max_, out_max_);
 
     // ---- 闭环位置：以实际反馈角为起点，叠加增量并做软限位 ----
     float target = cur_deg + delta;
@@ -128,7 +142,7 @@ float GimbalPid::ComputeAxis(float raw_err, float fov_deg, float cur_deg, float 
     delta = target - cur_deg;
 
     // ---- 小于最小步进阈值不动作，防止步进电机细碎抖动 ----
-    if (std::fabs(delta) < TRACK_PID_MIN_STEP_DEG) {
+    if (std::fabs(delta) < min_step_) {
         delta = 0.0f;
         target = cur_deg;
         rate_dps = 0.0f;
@@ -159,7 +173,7 @@ PidOutput GimbalPid::Compute(const TrackResult& target, const PidInput& in) {
 
     // 水平轴：始终启用闭环
     out.err_h_deg = ComputeAxis(raw_x, TRACK_CAM_FOV_H_DEG, in.cur_h_deg,
-                                TRACK_PAN_LIMIT_DEG, dt, h_sign_,
+                                pan_limit_, dt, h_sign_,
                                 integral_x_, prev_raw_x_, dfilt_x_, primed_x_,
                                 out.h_rate_dps, out.h_delta_deg, out.h_target_deg,
                                 out.saturated_h, out.at_limit_h);
@@ -167,7 +181,7 @@ PidOutput GimbalPid::Compute(const TrackResult& target, const PidInput& in) {
     // 垂直轴：可选。关闭时只汇报误差并泄放内部状态，目标保持当前角
     if (in.tilt_enabled) {
         out.err_v_deg = ComputeAxis(raw_y, TRACK_CAM_FOV_V_DEG, in.cur_v_deg,
-                                    TRACK_TILT_LIMIT_DEG, dt, v_sign_,
+                                    tilt_limit_, dt, v_sign_,
                                     integral_y_, prev_raw_y_, dfilt_y_, primed_y_,
                                     out.v_rate_dps, out.v_delta_deg, out.v_target_deg,
                                     out.saturated_v, out.at_limit_v);
@@ -179,7 +193,7 @@ PidOutput GimbalPid::Compute(const TrackResult& target, const PidInput& in) {
         primed_y_ = true;
     }
 
-    out.move = (std::fabs(out.h_delta_deg) >= TRACK_PID_MIN_STEP_DEG) ||
-               (std::fabs(out.v_delta_deg) >= TRACK_PID_MIN_STEP_DEG);
+    out.move = (std::fabs(out.h_delta_deg) >= min_step_) ||
+               (std::fabs(out.v_delta_deg) >= min_step_);
     return out;
 }

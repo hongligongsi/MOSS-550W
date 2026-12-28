@@ -4,9 +4,9 @@
 
 ## 1. 工具总数
 
-当前共 **31** 个工具：
+当前共 **39** 个工具：
 
-- **27 个 550W 专有工具**（`mcp_tools/*.cc` 中显式注册）；
+- **35 个 550W 专有工具**（`mcp_tools/*.cc` 中显式注册）；
 - **4 个小智框架内置工具**。
 
 ## 2. 命名规范
@@ -25,9 +25,9 @@ self.<模块>.<功能>
 - 描述使用自然语言，并说明异步行为、边界与操作建议；
 - 参数尽量少且语义明确，整数参数在 schema 中声明范围。
 
-## 3. 专有工具清单（27 个）
+## 3. 专有工具清单（35 个）
 
-### 姿态控制：14 个
+### 姿态控制：15 个
 
 位于 `mcp_tools/mcp_stepper.cc`：
 
@@ -47,6 +47,7 @@ self.<模块>.<功能>
 | `self.motion.list_presets` | 无 | 返回全部预设 JSON |
 | `self.motion.apply_preset` | `name` | 旋转到预设角度；已在目标附近时直接提示无需移动 |
 | `self.motion.delete_preset` | `name` | 删除指定预设 |
+| `self.motion.set_align_threshold` | `threshold_x100` 5-200 | 双轴对准自动停转阈值（×100，默认 25 = 0.25°），对准后该轴停转断电（v3.2.0） |
 
 并发与稳定性要点：
 
@@ -54,7 +55,7 @@ self.<模块>.<功能>
 - 双轴旋转使用 `StepperMotor::RotateDual` 原子启动，任一轴失败会回滚两轴，避免“只转一半”；
 - 重复调用 `stop` 或应用已在目标附近的预设不会产生异常副作用。
 
-### 天眼与视觉：5 个
+### 天眼与视觉：6 个
 
 位于 `mcp_tools/mcp_skyeye.cc`：
 
@@ -65,6 +66,7 @@ self.<模块>.<功能>
 | `self.SkyEye.get_status` | 无 | 查询运行状态与客户端数量（停止时返回普通文本，不算错误） |
 | `self.SkyEye.get_ip` | 无 | 获取推流地址；未运行时返回 `[E_NOT_RUNNING]` + 启动引导 |
 | `self.vision.track_person` | `action` 0/1，`kp_x100` 10-500，`ki_x100`/`kd_x100` 0-500，`tilt` 0/1 | 开启/关闭人形追踪；闭环 PID 增益与垂直轴跟随可调 |
+| `self.SkyEye.set_quality` | `preset` 字符串：`fast`/`smooth`/`follow`/`hd`/`ultra`（也接受中文名） | 切换天眼五档清晰度，立即生效并保存（v3.2.0） |
 
 天眼启停带 300ms 防抖（`mcp_logic::Cooldown`），避免客户端或模型高频重复切换造成摄像头/端口抖动。
 
@@ -97,6 +99,19 @@ self.<模块>.<功能>
 - `self.system.announce_time`：播报本地时间；设备未完成 NTP 对时时返回 `[E_NOT_READY]` 提示；
 - `self.system.verifyUserPwd`：SHA256 + NVS 口令校验（恒定时间比较），错误时返回 `[E_AUTH_FAILED]` 与口令提示；
 - `self.system.set_wake_word`：修改唤醒词（`pinyin`、`display`、`threshold` 1-99）。
+
+### 设备总开关与人脸跟随：6 个
+
+位于 `mcp_tools/mcp_device.cc`（v3.2.0 新增）：
+
+| 工具名 | 参数 | 说明 |
+|---|---|---|
+| `self.device.set_av` | `on` 0/1 | 屏幕 + 灯光总开关：关闭本机 OLED 与全部灯链，重启保持，不影响智能家居灯 |
+| `self.FaceFollow.start` | 无 | 启动人脸跟随服务（TCP 18180），与天眼/追踪/OTA 互斥 |
+| `self.FaceFollow.stop` | 无 | 停止人脸跟随服务 |
+| `self.FaceFollow.get_status` | 无 | 运行/连接/锁脸状态与当前参数 |
+| `self.FaceFollow.set_params` | Kp/Ki/Kd/死区/限速/转角/软限位/丢脸帧/预览帧率/垂直/镜像 | 全量写入并保存跟随参数（NVS `moss_face`） |
+| `self.FaceFollow.reset_params` | 无 | 恢复默认跟随参数并保存 |
 
 ## 4. 框架内置工具（4 个）
 

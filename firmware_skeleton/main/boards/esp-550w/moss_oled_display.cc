@@ -30,7 +30,9 @@
 namespace {
 constexpr const char* kDisplayNvsNs = "moss_disp";
 constexpr const char* kKeyOrient = "orient";
+constexpr const char* kKeyOrientVer = "orient_ver";   // 方向枚举版本：2 = 官方四档语义
 constexpr const char* kKeyIdleSec = "idle_sec";
+constexpr uint8_t kOrientVersion = 2;
 std::atomic<MossOledDisplay*> g_active_oled{nullptr};
 constexpr int kWidth = 128;
 constexpr int kHeight = 64;
@@ -203,12 +205,25 @@ MossOledDisplay* MossOledDisplay::GetActive() {
 }
 
 void MossOledDisplay::LoadSettingsLocked() {
+    orientation_ = display_logic::kDefaultOrientation;
+    canvas_w_ = kWidth;
+    canvas_h_ = kHeight;
     nvs_handle_t handle;
     if (nvs_open(kDisplayNvsNs, NVS_READONLY, &handle) != ESP_OK) return;
     uint8_t mode = 0;
-    if (nvs_get_u8(handle, kKeyOrient, &mode) == ESP_OK &&
-        display_logic::IsValidOrientation(static_cast<int>(mode))) {
-        orientation_ = static_cast<int>(mode);
+    uint8_t ver = 0;
+    const bool has_ver = (nvs_get_u8(handle, kKeyOrientVer, &ver) == ESP_OK);
+    if (nvs_get_u8(handle, kKeyOrient, &mode) == ESP_OK) {
+        if (has_ver && ver >= kOrientVersion) {
+            // 新语义：直接采用四档方向
+            if (display_logic::IsValidOrientation(static_cast<int>(mode))) {
+                orientation_ = static_cast<int>(mode);
+            }
+        } else {
+            // 旧版语义迁移：0 正常/1 180°/2 左右镜像/3 上下镜像 → 横屏两档
+            orientation_ = (mode == 1) ? display_logic::kOrientLandscapeFlip
+                                       : display_logic::kOrientLandscape;
+        }
     }
     int32_t idle = display_logic::kDefaultIdleSec;
     if (nvs_get_i32(handle, kKeyIdleSec, &idle) == ESP_OK &&
@@ -226,6 +241,7 @@ void MossOledDisplay::SaveSettingsLocked() {
         return;
     }
     err = nvs_set_u8(handle, kKeyOrient, static_cast<uint8_t>(orientation_));
+    if (err == ESP_OK) err = nvs_set_u8(handle, kKeyOrientVer, kOrientVersion);
     if (err == ESP_OK) err = nvs_set_i32(handle, kKeyIdleSec, idle_timeout_sec_);
     if (err == ESP_OK) err = nvs_commit(handle);
     nvs_close(handle);
@@ -233,10 +249,15 @@ void MossOledDisplay::SaveSettingsLocked() {
 }
 
 void MossOledDisplay::ApplyOrientationLocked() {
-    if (panel_ == nullptr) return;
-    bool mx = false, my = false;
-    display_logic::OrientationToMirror(orientation_, mx, my);
-    esp_lcd_panel_mirror(panel_, mx, my);
+    // 竖屏使用 64×128 逻辑画布并软件旋转 90°；横屏保持 128×64，翻转由硬件镜像完成
+    const bool portrait = display_logic::IsPortrait(orientation_);
+    canvas_w_ = portrait ? kHeight : kWidth;   // 64 / 128
+    canvas_h_ = portrait ? kWidth : kHeight;   // 128 / 64
+    if (panel_ != nullptr) {
+        bool mx = false, my = false;
+        display_logic::OrientationToMirror(orientation_, mx, my);
+        esp_lcd_panel_mirror(panel_, mx, my);
+    }
     // 强制整屏重刷（旧帧缓存对应旧方向），并请求点亮
     has_last_fb_ = false;
     wake_requested_ = true;
@@ -278,7 +299,30 @@ void MossOledDisplay::SetIdleTimeoutSec(int sec) {
 
 bool MossOledDisplay::IsScreenOn() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return screen_on_;
+    return screen_on_ && master_enabled_;
+}
+
+void MossOledDisplay::SetMasterEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (master_enabled_ == enabled) return;
+    master_enabled_ = enabled;
+    if (!enabled) {
+        if (screen_on_) {
+            screen_on_ = false;
+            if (panel_ != nullptr) esp_lcd_panel_disp_on_off(panel_, false);
+        }
+    } else {
+        // 重新打开：唤醒、强制整屏重绘
+        TouchLocked("master_on");
+        has_last_fb_ = false;
+        dirty_ = true;
+    }
+    ESP_LOGI(TAG, "OLED master switch -> %s", enabled ? "on" : "off");
+}
+
+bool MossOledDisplay::IsMasterEnabled() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return master_enabled_;
 }
 
 void MossOledDisplay::TouchLocked(const char* reason) {
@@ -316,14 +360,29 @@ bool MossOledDisplay::SetEmotion(const char* emotion) {
 }
 
 void MossOledDisplay::SetChatMessage(const char* role, const char* content) {
-    (void)role; (void)content;
+    (void)role;
     std::lock_guard<std::mutex> lock(mutex_);
+    // 竖屏对话区：保存可显示的 ASCII 文本（非 ASCII 字符以空格占位，
+    // 防止 5×7 字库把 UTF-8 多字节逐字节渲染成乱码），供长文本自动滚动
+    size_t out = 0;
+    if (content != nullptr) {
+        for (const char* p = content; *p != '\0' && out < sizeof(chat_text_) - 1; ++p) {
+            const unsigned char c = static_cast<unsigned char>(*p);
+            chat_text_[out++] = (c >= 0x20 && c <= 0x7E) ? static_cast<char>(c) : ' ';
+        }
+    }
+    // 去掉尾部空格；中文内容全为空格时视为空文本
+    while (out > 0 && chat_text_[out - 1] == ' ') --out;
+    chat_text_[out] = '\0';
+    chat_timestamp_ms_ = esp_timer_get_time() / 1000;
     TouchLocked("chat");
     dirty_ = true;
 }
 
 void MossOledDisplay::ClearChatMessages() {
     std::lock_guard<std::mutex> lock(mutex_);
+    chat_text_[0] = '\0';
+    chat_timestamp_ms_ = 0;
     TouchLocked("chat-clear");
     dirty_ = true;
 }
@@ -475,6 +534,15 @@ void MossOledDisplay::OnTimer() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!initialized_ || panel_ == nullptr) return;
 
+    // 屏幕+灯光总开关关闭：强制熄屏、不渲染、不刷新 I2C
+    if (!master_enabled_) {
+        if (screen_on_) {
+            screen_on_ = false;
+            esp_lcd_panel_disp_on_off(panel_, false);
+        }
+        return;
+    }
+
     const int64_t now_ms = esp_timer_get_time() / 1000;
     UpdateInfoLocked(false);
 
@@ -534,10 +602,23 @@ void MossOledDisplay::Clear() {
 }
 
 void MossOledDisplay::SetPixel(int x, int y, bool on) {
-    if (x < 0 || x >= kWidth || y < 0 || y >= kHeight) return;
-    const uint8_t mask = static_cast<uint8_t>(1u << (y & 7));
-    if (on) fb_[y >> 3][x] |= mask;
-    else    fb_[y >> 3][x] &= static_cast<uint8_t>(~mask);
+    if (x < 0 || x >= canvas_w_ || y < 0 || y >= canvas_h_) return;
+    // 逻辑画布坐标 -> 物理 128×64 显存坐标：
+    //   竖屏（0）：顺时针旋转 90°，逻辑 (0,0) 落在物理右上角 (127,0)；
+    //   竖屏翻转（2）：逆时针旋转 90°，逻辑 (0,0) 落在物理左下角 (0,63)；
+    //   横屏两档：顺序写入，翻转由 SSD1306 硬件 mirror_x/y 完成。
+    int px = x, py = y;
+    if (orientation_ == display_logic::kOrientPortrait) {
+        px = canvas_h_ - 1 - y;
+        py = x;
+    } else if (orientation_ == display_logic::kOrientPortraitFlip) {
+        px = y;
+        py = canvas_w_ - 1 - x;
+    }
+    if (px < 0 || px >= kWidth || py < 0 || py >= kHeight) return;
+    const uint8_t mask = static_cast<uint8_t>(1u << (py & 7));
+    if (on) fb_[py >> 3][px] |= mask;
+    else    fb_[py >> 3][px] &= static_cast<uint8_t>(~mask);
 }
 
 void MossOledDisplay::FillRect(int x, int y, int w, int h, bool on) {
@@ -749,17 +830,19 @@ void MossOledDisplay::RenderInfoLocked(int64_t now_ms) {
 //   4) 各状态加入微动作：待机随机扫视+呼吸缩放、监听瞳孔放大、思考眼球上翻+环绕点、
 //      说话口型波形、追踪连续扫视、锁定取景框+瞳孔追踪、告警震颤+闪烁边框。
 // ============================================================================
-void MossOledDisplay::RenderEyesLocked(Mood mood, int64_t now_ms) {
-    // ---- 眨眼状态机（跨帧，成员变量持久化）----
+// ============================================================================
+// 眨眼状态机（横屏/竖屏共用）：返回 0=全睁 1=全闭
+// 按正弦曲线闭合→睁开（180ms），随机间隔 2.2~4s，约 1/4 概率连眨两下。
+// ============================================================================
+float MossOledDisplay::BlinkAmountLocked(Mood mood, int64_t now_ms) {
     if (next_blink_ms_ == 0) {
         next_blink_ms_ = now_ms + 1500;
     }
     if (now_ms >= next_blink_ms_ && blink_start_ms_ == 0) {
         blink_start_ms_ = now_ms;
-        // 约 1/4 概率连眨两下（(now>>9)&3==0），更像真人
         blink_countdown_ = (((now_ms >> 9) & 3) == 0) ? 2 : 1;
     }
-    float blink = 0.0f;   // 0=全睁 1=全闭
+    float blink = 0.0f;
     if (blink_start_ms_ != 0) {
         const int64_t dt = now_ms - blink_start_ms_;
         const int64_t kDur = 180;
@@ -768,16 +851,20 @@ void MossOledDisplay::RenderEyesLocked(Mood mood, int64_t now_ms) {
             if (--blink_countdown_ > 0) {
                 next_blink_ms_ = now_ms + 220;   // 连眨间隔
             } else {
-                // 随机化下次眨眼时间，避免机械感
                 const uint32_t h = static_cast<uint32_t>(now_ms) * 2654435761u;
                 next_blink_ms_ = now_ms + 2200 + static_cast<int64_t>((h >> 16) % 1800);
             }
         } else {
-            // 正弦闭合曲线：快闭慢睁，比线性更像真实眼睑
             blink = std::sin(static_cast<float>(dt) / kDur * 3.14159f);
         }
     }
     if (mood == Mood::Alert) blink = 0.0f;   // 告警时不眨眼，保持瞪视
+    return blink;
+}
+
+void MossOledDisplay::RenderEyesLocked(Mood mood, int64_t now_ms) {
+    // ---- 眨眼状态机 ----
+    const float blink = BlinkAmountLocked(mood, now_ms);
 
     // ---- 眼睛几何（中间区域 y=11..51）----
     const int left_cx = 40, right_cx = 88;
@@ -962,6 +1049,222 @@ void MossOledDisplay::RenderEyesLocked(Mood mood, int64_t now_ms) {
 }
 
 // ============================================================================
+// 竖屏（逻辑画布 64×128）专用渲染
+// ----------------------------------------------------------------------------
+// 布局（贴合官方说明「顶部状态栏 + 中间对话区 + 长文字自动滚动 + 待机 Logo」）：
+//   y=0..7     顶部状态栏：WiFi 信号柱 / 表情标签 / 电池图标
+//   y=9        分隔线
+//   y=11..117  中间区域：
+//                 - 对话中（监听/思考/说话）且有文本 -> 对话区，长文本按时间水平滚动
+//                 - 告警 -> 闪烁边框 + 感叹号
+//                 - 其余 -> 待机 MOSS 眼睛 Logo + "MOSS 550W" 字样
+//   y=118      分隔线
+//   y=120..127 底部 IP 地址（截断为 10 字符内）
+// 注意：5×7 字库只覆盖 ASCII，中文对话经 SetChatMessage 过滤后为空时自动回到 Logo，
+//       避免出现乱码；所有坐标均为竖屏逻辑坐标，由 SetPixel 旋转映射到显存。
+// ============================================================================
+namespace {
+const char* PortraitTag(int mood) {
+    switch (mood) {
+        case 0: return "IDLE";
+        case 1: return "LIST";
+        case 2: return "THINK";
+        case 3: return "TALK";
+        case 4: return "TRACK";
+        case 5: return "LOCK";
+        case 6: return "ALERT";
+        default: return "";
+    }
+}
+}  // namespace
+
+void MossOledDisplay::RenderPortraitTopBarLocked() {
+    // ---- 左侧：WiFi 信号柱（无 IP 时画斜杠表示离线）----
+    const bool online = strcmp(ip_buf_, "NO IP") != 0;
+    const int h[4] = {2, 4, 6, 8};
+    for (int i = 0; i < 4; ++i) {
+        if (online) {
+            FillRect(2 + i * 3, 8 - h[i], 2, h[i], true);
+        } else {
+            // 离线：只画最低一盏空心柱
+            DrawRect(2 + i * 3, 8 - h[i], 2, h[i], i == 0);
+        }
+    }
+    // ---- 中间：表情标签（最多 5 字符，居中于信号柱与电池之间）----
+    const char* tag = PortraitTag(last_mood_ < 0 ? 0 : last_mood_);
+    const int tag_w = TextWidth(tag);
+    int tag_x = 14 + (33 - tag_w) / 2;
+    if (tag_x < 14) tag_x = 14;
+    DrawText(tag_x, 1, tag, true);
+
+    // ---- 右侧：电池图标 + 电量填充（14×8，位于 x=49..62）----
+    const int batt = battery_percent_ < 0 ? -1 : ClampInt(battery_percent_, 0, 100);
+    RenderIconBatteryLocked(48, 1, batt);
+}
+
+void MossOledDisplay::RenderPortraitEyesLocked(Mood mood, int64_t now_ms) {
+    const float blink = BlinkAmountLocked(mood, now_ms);
+
+    // 眼神与呼吸（资金复用横屏的平滑状态，坐标改为竖屏双眼中轴）
+    float look_tx = 0.0f, look_ty = 0.0f;
+    float eye_scale = 1.0f;
+    switch (mood) {
+        case Mood::Idle: {
+            const uint32_t h = static_cast<uint32_t>(now_ms / 2600);
+            const int seq = static_cast<int>((h * 2654435761u) >> 24) % 4;
+            static const float kLook[4][2] = {{0, 0}, {3.0f, 0}, {-3.0f, 0}, {0, 2.0f}};
+            look_tx = kLook[seq][0];
+            look_ty = kLook[seq][1];
+            eye_scale = 1.0f + 0.04f * std::sin(now_ms / 900.0f);
+            break;
+        }
+        case Mood::Listening:
+            eye_scale = 1.0f + 0.05f * std::sin(now_ms / 420.0f);
+            break;
+        case Mood::Thinking:
+            look_tx = 1.0f; look_ty = -3.5f;
+            break;
+        case Mood::Speaking:
+            look_tx = std::sin(now_ms / 260.0f) * 1.8f;
+            look_ty = std::sin(now_ms / 340.0f) * 1.0f;
+            break;
+        case Mood::Tracking:
+            look_tx = std::sin(now_ms / 300.0f) * 4.5f;
+            look_ty = std::sin(now_ms / 470.0f) * 1.2f;
+            break;
+        case Mood::Locked: {
+            const TrackStatus st = PersonTrack::GetInstance().GetStatus();
+            look_tx = ClampInt(static_cast<int>((st.cx - 0.5f) * 12.0f), -5, 5);
+            look_ty = ClampInt(static_cast<int>((st.cy - 0.5f) * 8.0f), -4, 4);
+            break;
+        }
+        case Mood::Alert:
+            look_tx = ((now_ms / 60) % 2) ? 1.0f : -1.0f;
+            break;
+    }
+    gaze_x_ += (look_tx - gaze_x_) * 0.28f;
+    gaze_y_ += (look_ty - gaze_y_) * 0.28f;
+
+    const int cy = 58;
+    const int cx_l = 21, cx_r = 43;
+    const int rx = static_cast<int>(std::lround(10.0f * eye_scale));
+    const int ry = static_cast<int>(std::lround(11.0f * eye_scale));
+    const int look_x = static_cast<int>(std::lround(gaze_x_));
+    const int look_y = static_cast<int>(std::lround(gaze_y_));
+
+    auto draw_eye = [&](int ecx) {
+        FillEllipseAA(ecx, cy, rx, ry, true);
+        // 虹膜灰阶环 + 瞳孔
+        const int iris_r = static_cast<int>(std::lround(rx * 0.62f));
+        for (int dy = -iris_r; dy <= iris_r; ++dy) {
+            for (int dx = -iris_r; dx <= iris_r; ++dx) {
+                const int d2 = dx * dx + dy * dy;
+                if (d2 > iris_r * iris_r) continue;
+                const bool inner = d2 <= (iris_r * iris_r * 3) / 5;
+                if (!inner && (((cy + dy) >> 1) + ((ecx + dx) >> 1)) & 1) {
+                    SetPixel(ecx + dx, cy + dy, false);
+                }
+            }
+        }
+        DrawEllipseAA(ecx, cy, iris_r, iris_r, true);
+        const int pr = (mood == Mood::Alert) ? 2 : 3;
+        FillCircle(ecx + look_x, cy + look_y, pr, false);
+        SetPixel(ecx + look_x - 1, cy + look_y - 2, true);
+        // 眼睑闭合
+        if (blink > 0.01f) {
+            const int lid = static_cast<int>(std::lround(blink * (ry + 1)));
+            FillRect(ecx - rx - 1, cy - ry - 1, 2 * rx + 2, lid, false);
+            if (blink > 0.6f) {
+                FillRect(ecx - rx + 2, cy, 2 * rx - 4, 1, true);
+            }
+        }
+    };
+    draw_eye(cx_l);
+    draw_eye(cx_r);
+
+    // 眉毛：随情绪轻微起伏
+    const int brow_y = cy - ry - 5;
+    const int lift = (mood == Mood::Listening || mood == Mood::Alert) ? -2 : 0;
+    DrawLine(cx_l - 5, brow_y + 1, cx_l + 4, brow_y + lift, true);
+    DrawLine(cx_r - 4, brow_y + lift, cx_r + 5, brow_y + 1, true);
+}
+
+void MossOledDisplay::RenderPortraitChatLocked(int64_t now_ms) {
+    // 状态标签居中在上方
+    const char* tag = PortraitTag(last_mood_ < 0 ? 0 : last_mood_);
+    const int tag_w = TextWidth(tag);
+    DrawText((canvas_w_ - tag_w) / 2, 16, tag, true);
+
+    // 对话文本：短文本居中，长文本水平往返滚动（两端各停 0.8s，约 25px/s）
+    const int len = static_cast<int>(strlen(chat_text_));
+    const int text_w = len * 6;
+    int x = 3;
+    if (text_w <= canvas_w_ - 6) {
+        x = (canvas_w_ - text_w) / 2;
+    } else {
+        int64_t elapsed = now_ms - chat_timestamp_ms_;
+        if (elapsed < 0) elapsed = 0;
+        const int64_t move = elapsed > 800 ? (elapsed - 800) : 0;
+        const int span = text_w - (canvas_w_ - 8);
+        const int travel = static_cast<int>((move / 40) % (span * 2));
+        const int pos = travel <= span ? travel : span * 2 - travel;
+        x = 4 - pos;
+    }
+    DrawText(x, 52, chat_text_, true);
+
+    // 说话状态：下方画动态声波柱
+    if (last_mood_ == static_cast<int>(Mood::Speaking)) {
+        for (int i = 0; i < 7; ++i) {
+            const float phase = now_ms / 110.0f + i * 0.6f;
+            const int h = static_cast<int>((std::sin(phase) + 1.0f) * 4.0f) + 2;
+            FillRect(13 + i * 6, 100 - h, 3, h, true);
+        }
+    } else {
+        // 非说话时在底部放一条细进度线，暗示可滚动对话
+        DrawLine(8, 104, canvas_w_ - 9, 104, true);
+    }
+}
+
+void MossOledDisplay::RenderPortraitLogoLocked(int64_t now_ms) {
+    if (last_mood_ == static_cast<int>(Mood::Alert)) {
+        // 告警：闪烁边框 + 大号感叹号 + 缩小眼睛
+        RenderPortraitEyesLocked(Mood::Alert, now_ms);
+        if ((now_ms % 600) < 320) {
+            DrawRect(0, 11, canvas_w_, canvas_h_ - 22, true);
+            DrawText(27, 96, "!", true, 3);
+        }
+        return;
+    }
+    RenderPortraitEyesLocked(static_cast<Mood>(last_mood_ < 0 ? 0 : last_mood_), now_ms);
+    // 待机 Logo：MOSS 双行字样（2 倍字高 + 小号 550W）
+    const int moss_w = TextWidth("MOSS", 2);
+    DrawText((canvas_w_ - moss_w) / 2, 86, "MOSS", true, 2);
+    const int w_w = TextWidth("550W", 1);
+    DrawText((canvas_w_ - w_w) / 2, 106, "550W", true, 1);
+}
+
+void MossOledDisplay::RenderPortraitLocked(Mood mood, int64_t now_ms) {
+    RenderPortraitTopBarLocked();
+    DrawLine(0, 9, canvas_w_ - 1, 9, true);
+    DrawLine(0, 118, canvas_w_ - 1, 118, true);
+
+    const bool chatting = (mood == Mood::Listening || mood == Mood::Speaking ||
+                           mood == Mood::Thinking);
+    if (chatting && chat_text_[0] != '\0') {
+        RenderPortraitChatLocked(now_ms);
+    } else {
+        RenderPortraitLogoLocked(now_ms);
+    }
+
+    // 底部 IP（最多 10 字符，超出截断）
+    char ip_show[20];
+    strncpy(ip_show, ip_buf_, sizeof(ip_show) - 1);
+    ip_show[sizeof(ip_show) - 1] = '\0';
+    if (strlen(ip_show) > 10) ip_show[10] = '\0';
+    DrawText(1, 121, ip_show, true);
+}
+
+// ============================================================================
 // 整帧渲染 & 输出
 // ============================================================================
 void MossOledDisplay::RenderLocked() {
@@ -970,8 +1273,12 @@ void MossOledDisplay::RenderLocked() {
 
     // 仅在需要时整屏重绘：动画/时间/状态每帧变化时重绘成本极低（128x64 位图）
     Clear();
-    RenderInfoLocked(now_ms);
-    RenderEyesLocked(mood, now_ms);
+    if (display_logic::IsPortrait(orientation_)) {
+        RenderPortraitLocked(mood, now_ms);
+    } else {
+        RenderInfoLocked(now_ms);
+        RenderEyesLocked(mood, now_ms);
+    }
     dirty_ = true;   // 动画每帧都要比较帧缓冲，由 FlushLocked 判断是否真的变化
 }
 

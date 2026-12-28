@@ -75,6 +75,9 @@ public:
     void SetGains(float kp, float ki, float kd);
     void SetDeadzone(float dz);
     void SetAxisSign(int h, int v) { h_sign_ = h < 0 ? -1 : 1; v_sign_ = v < 0 ? -1 : 1; }
+    // 运行时覆盖限幅参数（人脸跟随按官方参数单独设定；人形追踪沿用 config.h）
+    void SetLimits(float rate_max_dps, float out_max_deg, float min_step_deg,
+                   float pan_limit_deg, float tilt_limit_deg);
 
     // 读取当前参数（供后台展示）
     float kp() const { return kp_; }
@@ -86,6 +89,12 @@ private:
     float kp_, ki_, kd_;
     float deadzone_;
     int   h_sign_ = 1, v_sign_ = 1;        // 轴向符号：适配电机相序/安装方向
+    // 运行时限幅参数（默认取 config.h 人形追踪参数，可由 SetLimits 覆盖）
+    float rate_max_ = 90.0f;               // 最大角速度指令（度/秒）
+    float out_max_ = 12.0f;                // 单帧最大角度增量（度）
+    float min_step_ = 0.25f;               // 小于该增量不驱动电机（度）
+    float pan_limit_ = 120.0f;             // 水平软限位（±度）
+    float tilt_limit_ = 45.0f;             // 垂直软限位（±度）
 
     // 每轴 PID 内部状态
     float integral_x_ = 0.0f, integral_y_ = 0.0f;   // 积分（度·秒）

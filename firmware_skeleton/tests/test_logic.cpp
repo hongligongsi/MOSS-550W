@@ -7,6 +7,7 @@
 // ============================================================================
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -19,6 +20,8 @@
 #include "../main/boards/esp-550w/config_validate.h"
 #include "../main/boards/esp-550w/mcp_logic.h"
 #include "../main/boards/esp-550w/net_config_logic.h"
+#include "../main/boards/esp-550w/skyeye_presets.h"
+#include "../main/boards/esp-550w/face_follow_logic.h"
 #include "../main/boards/esp-550w/mcp_tools/mcp_error.h"
 
 namespace {
@@ -274,28 +277,42 @@ void TestNetConfigLogic() {
     CHECK(!time_logic::IsValidNtpServer("-bad"));
     CHECK(!time_logic::IsValidNtpServer(std::string(64, 'a')));
 
-    // OLED 方向 / 熄屏
+    // OLED 四档方向：0 竖屏 / 1 横屏 / 2 竖屏翻转 180° / 3 横屏翻转 180°
+    CHECK(display_logic::kDefaultOrientation == display_logic::kOrientLandscape);
     CHECK(display_logic::IsValidOrientation(0));
+    CHECK(display_logic::IsValidOrientation(1));
+    CHECK(display_logic::IsValidOrientation(2));
     CHECK(display_logic::IsValidOrientation(3));
+    CHECK(!display_logic::IsValidOrientation(-1));
     CHECK(!display_logic::IsValidOrientation(4));
+    CHECK(display_logic::IsPortrait(display_logic::kOrientPortrait));
+    CHECK(display_logic::IsPortrait(display_logic::kOrientPortraitFlip));
+    CHECK(!display_logic::IsPortrait(display_logic::kOrientLandscape));
+    CHECK(!display_logic::IsPortrait(display_logic::kOrientLandscapeFlip));
+    CHECK(std::string(display_logic::OrientationLabel(0)) == "竖屏");
+    CHECK(std::string(display_logic::OrientationLabel(1)) == "横屏");
+    CHECK(std::string(display_logic::OrientationLabel(3)) == "横屏翻转 180°");
+    CHECK(std::string(display_logic::OrientationName(2)) == "portrait_flip");
     CHECK(display_logic::IsValidIdleTimeout(0));
     CHECK(display_logic::IsValidIdleTimeout(5));
     CHECK(display_logic::IsValidIdleTimeout(3600));
     CHECK(!display_logic::IsValidIdleTimeout(4));
     CHECK(!display_logic::IsValidIdleTimeout(3601));
     bool mx = true, my = true;
+    // 竖屏两档由软件旋转完成，硬件镜像必须保持关闭
     display_logic::OrientationToMirror(0, mx, my);
     CHECK(!mx && !my);
     display_logic::OrientationToMirror(1, mx, my);
-    CHECK(mx && my);
+    CHECK(!mx && !my);
     display_logic::OrientationToMirror(2, mx, my);
-    CHECK(mx && !my);
+    CHECK(!mx && !my);
     display_logic::OrientationToMirror(3, mx, my);
-    CHECK(!mx && my);
-    CHECK(display_logic::MirrorToOrientation(true, true) == 1);
-    CHECK(display_logic::MirrorToOrientation(true, false) == 2);
-    CHECK(display_logic::MirrorToOrientation(false, true) == 3);
-    CHECK(display_logic::MirrorToOrientation(false, false) == 0);
+    CHECK(mx && my);
+    // 非对称旧镜像统一归并到横屏系列
+    CHECK(display_logic::MirrorToOrientation(true, true) == display_logic::kOrientLandscapeFlip);
+    CHECK(display_logic::MirrorToOrientation(true, false) == display_logic::kOrientLandscapeFlip);
+    CHECK(display_logic::MirrorToOrientation(false, true) == display_logic::kOrientLandscapeFlip);
+    CHECK(display_logic::MirrorToOrientation(false, false) == display_logic::kOrientLandscape);
 
     // MQTT 配置校验与节点名
     CHECK(mqtt_logic::IsValidHost("192.168.1.10"));
@@ -326,12 +343,149 @@ void TestNetConfigLogic() {
     CHECK(mqtt_logic::DefaultClientId(mac) == "moss550w-223344");
 }
 
+void TestMotorLogicExtended() {
+    // 浮点角度<->拍数换算
+    CHECK(std::fabs(motor_logic::DegreesToStepsFloat(360.0f) - 4096.0f) < 0.01f);
+    CHECK(std::fabs(motor_logic::DegreesToStepsFloat(90.0f) - 1024.0f) < 0.01f);
+    CHECK(std::fabs(motor_logic::StepsToDegreesFloat(1024.0f) - 90.0f) < 0.01f);
+    // 浮点增量 + 残留累积：1800 次 0.01° = 18° ≈ 204.8 拍，应累计发出 204 拍
+    float residual = 0.0f;
+    int total_steps = 0;
+    for (int i = 0; i < 1800; ++i) {
+        const auto sp = motor_logic::SplitSteps(
+            motor_logic::DegreesToStepsFloat(0.01f), residual);
+        total_steps += sp.steps;
+        residual = sp.residual;
+    }
+    CHECK(total_steps == 204);
+    CHECK(residual > 0.5f && residual < 1.0f);
+    // 负方向累计：整拍数仍为非负计数（方向由目标差符号决定），残留带负号
+    float res_neg = 0.0f;
+    int neg_steps = 0;
+    for (int i = 0; i < 1800; ++i) {
+        const auto sp = motor_logic::SplitSteps(
+            motor_logic::DegreesToStepsFloat(-0.01f), res_neg);
+        neg_steps += sp.steps;
+        res_neg = sp.residual;
+    }
+    CHECK(neg_steps == 204);
+    CHECK(res_neg < -0.5f && res_neg > -1.0f);
+    // 垂直轴 ±90° 软件限位；水平轴不限
+    CHECK(motor_logic::ClampAxisTarget(1, 120.0f, 0.0f) == 90.0f);
+    CHECK(motor_logic::ClampAxisTarget(1, -120.0f, 0.0f) == -90.0f);
+    CHECK(motor_logic::ClampAxisTarget(1, 30.0f, 10.0f) == 30.0f);
+    CHECK(motor_logic::ClampAxisTarget(1, 200.0f, 10.0f) == 100.0f);
+    CHECK(motor_logic::ClampAxisTarget(0, 300.0f, 0.0f) == 300.0f);
+    // 对准阈值钳位与判定
+    CHECK(motor_logic::ClampAlignThreshold(0.0f) == motor_logic::kMinAlignThresholdDeg);
+    CHECK(motor_logic::ClampAlignThreshold(9.0f) == motor_logic::kMaxAlignThresholdDeg);
+    CHECK(motor_logic::ClampAlignThreshold(0.3f) == 0.3f);
+    CHECK(motor_logic::IsAligned(0.1f, 0.25f));
+    CHECK(motor_logic::IsAligned(-0.24f, 0.25f));
+    CHECK(!motor_logic::IsAligned(0.3f, 0.25f));
+    // 平滑启停：边缘拍间隔大于基准，匀速段等于基准
+    CHECK(motor_logic::RampStepsForTotal(0) == 0);
+    CHECK(motor_logic::RampStepsForTotal(40) == 10);
+    CHECK(motor_logic::RampStepsForTotal(4000) == motor_logic::kRampMaxSteps);
+    const uint32_t base = 1000;
+    CHECK(motor_logic::RampStepIntervalUs(base, 0, 100, 25) > base);
+    CHECK(motor_logic::RampStepIntervalUs(base, 25, 100, 25) == base);
+    CHECK(motor_logic::RampStepIntervalUs(base, 50, 100, 25) == base);
+    CHECK(motor_logic::RampStepIntervalUs(base, 99, 100, 25) > base);
+    CHECK(motor_logic::RampStepIntervalUs(base, 0, 1, 0) == base);
+}
+
+void TestSkyEyePresets() {
+    CHECK(skyeye_presets::kPresetCount == 5);
+    CHECK(skyeye_presets::IsValid(0));
+    CHECK(skyeye_presets::IsValid(4));
+    CHECK(!skyeye_presets::IsValid(-1));
+    CHECK(!skyeye_presets::IsValid(5));
+    CHECK(std::string(skyeye_presets::Key(0)) == "fast");
+    CHECK(std::string(skyeye_presets::Label(0)) == "极速");
+    CHECK(std::string(skyeye_presets::Label(2)) == "跟随同档");
+    CHECK(std::string(skyeye_presets::Label(4)) == "超清");
+    int out = -1;
+    CHECK(skyeye_presets::Parse("hd", out) && out == 3);
+    CHECK(skyeye_presets::Parse("ULTRA", out) && out == 4);
+    CHECK(skyeye_presets::Parse("3", out) && out == 3);
+    CHECK(skyeye_presets::Parse("高清", out) && out == 3);
+    CHECK(skyeye_presets::Parse("follow", out) && out == 2);
+    CHECK(skyeye_presets::Parse("auto", out) && out == 2);
+    CHECK(!skyeye_presets::Parse("8k", out));
+    CHECK(!skyeye_presets::Parse("", out));
+    // 固定档位解析
+    camera_limits::Settings base{};
+    base.resolution = 1;
+    base.fps = 10;
+    base.quality = 16;
+    const auto fast = skyeye_presets::Resolve(0, base);
+    CHECK(fast.resolution == 0 && fast.fps == 20 && fast.quality == 24);
+    const auto ultra = skyeye_presets::Resolve(4, base);
+    CHECK(ultra.resolution == 3 && ultra.fps == 8 && ultra.quality == 10);
+    // 跟随同档：直接采用当前摄像头配置
+    const auto follow = skyeye_presets::Resolve(2, base);
+    CHECK(follow.resolution == 1 && follow.fps == 10 && follow.quality == 16);
+    // 越界输入被钳位
+    base.fps = 999;
+    base.quality = 1;
+    const auto clamped = skyeye_presets::Resolve(2, base);
+    CHECK(clamped.fps == camera_limits::kMaxFps);
+    CHECK(clamped.quality == camera_limits::kMinQuality);
+    CHECK(skyeye_presets::ListJson().find("\"key\":\"fast\"") != std::string::npos);
+}
+
+void TestFaceFollowLogic() {
+    CHECK(face_follow_logic::kPort == 18180);
+    CHECK(face_follow_logic::kConfigVersion == 1);
+    const auto d = face_follow_logic::Defaults();
+    CHECK(d.kp > 0.0f && d.kd > 0.0f);
+    CHECK(d.lost_frames == 6);
+    CHECK(d.preview_fps == 5);
+    CHECK(d.tilt_enabled && !d.mirror);
+    // 参数钳位
+    auto p = d;
+    p.kp = 999.0f; p.ki = -1.0f; p.kd = 50.0f; p.deadzone = 5.0f;
+    p.max_rate_dps = 1000.0f; p.max_step_deg = 99.0f;
+    p.limit_pan_deg = 1000.0f; p.limit_tilt_deg = 300.0f;
+    p.lost_frames = 99; p.preview_fps = 0;
+    const auto c = face_follow_logic::Clamp(p);
+    CHECK(c.kp == 8.0f);
+    CHECK(c.ki == 0.0f);
+    CHECK(c.kd == 2.0f);
+    CHECK(c.deadzone == 0.25f);
+    CHECK(c.max_rate_dps == 180.0f);
+    CHECK(c.max_step_deg == 15.0f);
+    CHECK(c.limit_pan_deg == 180.0f);
+    CHECK(c.limit_tilt_deg == 90.0f);
+    CHECK(c.lost_frames == face_follow_logic::kMaxLostFrames);
+    CHECK(c.preview_fps == face_follow_logic::kMinPreviewFps);
+    // 丢脸判定：4~10 帧阈值
+    CHECK(!face_follow_logic::IsTargetLost(5, 6));
+    CHECK(face_follow_logic::IsTargetLost(6, 6));
+    CHECK(face_follow_logic::IsTargetLost(4, 4));
+    CHECK(!face_follow_logic::IsTargetLost(3, 4));
+    CHECK(face_follow_logic::IsTargetLost(10, 10));
+    // 死区与归一化坐标
+    CHECK(face_follow_logic::InDeadzone(0.03f, 0.04f));
+    CHECK(!face_follow_logic::InDeadzone(0.06f, 0.04f));
+    CHECK(face_follow_logic::IsValidNormalized(0.0f));
+    CHECK(face_follow_logic::IsValidNormalized(1.0f));
+    CHECK(!face_follow_logic::IsValidNormalized(-0.1f));
+    CHECK(!face_follow_logic::IsValidNormalized(1.1f));
+    CHECK(face_follow_logic::ClampFloat(-1.0f, 0.0f, 1.0f) == 0.0f);
+    CHECK(face_follow_logic::ClampFloat(2.0f, 0.0f, 1.0f) == 1.0f);
+}
+
 }  // namespace
 
 int main() {
     TestOtaLogic();
     TestCameraLimits();
     TestMotorLogic();
+    TestMotorLogicExtended();
+    TestSkyEyePresets();
+    TestFaceFollowLogic();
     TestNetLan();
     TestConfigValidate();
     TestMcpLogic();

@@ -1,5 +1,18 @@
 # MOSS 550W 固件发布说明
 
+## v3.2.0-moss（2026-12-28）- **按官方内测更新说明补齐全部 7 项能力**（人脸跟随 / 天眼五档 / OLED 四向竖屏 / 屏幕+灯光总开关 / 电机平滑与限位 / 复位修复 / 推流稳定）
+
+- **人脸跟随**：新增独立服务 `FaceFollow`（TCP 18180，`moss-follow.local:18180`）。PC 端逐行 JSON 回传归一化坐标 `{"x","y"}` / `{"valid":false}`，设备端用 `GimbalPid` 闭环驱动双轴云台；支持 `{"type":"config", ...}` 在线改参并保存 NVS（`moss_face`）、`{"type":"ping"}`/`pong`、预览帧（length-prefixed JPEG，1~10 fps）。Kp/Ki/Kd/死区/最大角速度/单帧最大转角/双轴软限位/丢脸帧数 4~10（默认 6，缓停）/预览帧率/`tilt`/`mirror` 全部可调，`reset_params` 恢复出厂；默认不开机执行、待机不跟随、与天眼/人形追踪互斥（`ActionGuard`）。协议见 [Face-Follow](Face-Follow)。
+- **天眼五档清晰度**：`skyeye_presets.h` 定义 极速 / 流畅 / 跟随同档（随 `camera_config`）/ 高清 / 超清，`POST /api/skyeye {preset}`、`GET /api/skyeye`、MCP `self.SkyEye.set_quality`，保存 NVS `moss_cam/sky_preset`，观看页与后台可随时切换。
+- **OLED 四向竖屏**：方向 0 竖屏 / 1 横屏 / 2 竖屏翻转 180° / 3 横屏翻转 180°（`display_logic::Orientation*`，默认横屏），竖屏含顶部状态栏、对话区自动滚动、待机 Logo 与 IP；NVS `moss_disp` 旧值自动迁移（`orient_ver=2`）。
+- **屏幕 + 灯光总开关**：`DeviceSwitches`（NVS `moss_sw/av_on`）一键同时关闭/开启本机 OLED 与两条 WS2812 灯链，重启保持；只控本机，不影响智能家居灯。后台 `/api/display {master_on}` 与 MCP `self.device.set_av`。
+- **电机控制增强**：浮点角度增量（`step_residual_` 累计不丢步）、垂直 ±90° 软限位、平滑启停（`RampStepsForTotal` / `RampStepIntervalUs`）、双轴对准后自动停转（阈值 0.05°~2.0°，默认 0.25°，`/api/motor {align_threshold_deg}` 与 MCP `self.motion.set_align_threshold`）、停止后 600 ms 空档期保持力矩、`GoToReset` 多级复位修复（非法角度先校准再重试）。
+- **图传推流稳定性**：启动时序调整（先起服务再开采集）、无效连接自动回收计数、观看页指数退避重连、无人观看自动降速/停采（`/status` 返回有效帧率与帧间隔）。
+- **后台与接口**：新增 `GET /api/motor`、`GET /api/skyeye`、`GET/POST /api/face-follow`；`/api/status` 补 `motor.align_threshold_deg`、`skyeye_preset*`、`skyeye_effective_fps`、`display{...}`、`av_on`、`face_follow{...}`；恢复出厂白名单增加 `moss_sw`、`moss_face`；后台页面新增五档分段控件、对准阈值滑块、四向方向按钮、总开关与人脸跟随卡片。
+- **MCP 工具**：新增 8 个（`self.device.set_av`、`self.FaceFollow.start/stop/get_status/set_params/reset_params`、`self.motion.set_align_threshold`、`self.SkyEye.set_quality`），专有工具合计 35 个。
+- **验证**：主机单测全部通过（新增 `TestMotorLogicExtended` / `TestSkyEyePresets` / `TestFaceFollowLogic` 及四向方向用例）；`idf.py build` 通过并核验镜像头 `project=MOSS-550W` / `version=3.2.0`；**产物** `xiaozhi.bin` = 0x45BD80（4,570,496 字节），app 分区剩余 27%。
+- **发布包**：固件包 `MOSS-550W-v3.2.0-moss-*.zip`、源码包 `MOSS-550W-v3.2.0-moss-source-*.zip`，均含网页烧录器且固件缓存已同步为 3.2.0。
+
 ## v3.1.2-moss（2026-12-21）
 
 - **修复后台「仅局域网」白名单误杀所有访问**（严重）：ESP-IDF 在 `CONFIG_LWIP_IPV6=y` 时 httpd 用 `PF_INET6` 建监听套接字，IPv4 客户端以 `::ffff:a.b.c.d` 映射形式出现；而 `GetPeerIp` 按 16 字节 `sockaddr_in` 硬解析 28 字节 `sockaddr_in6`，取到的是 `sin6_flowinfo`（恒为 0），来源 IP 被解析成 `0.0.0.0`，落在私有网段白名单之外，**导致包括本机在内的所有浏览器访问后台都被 403 `source IP not allowed (LAN only)`**。

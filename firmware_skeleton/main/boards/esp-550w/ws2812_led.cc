@@ -510,9 +510,43 @@ void MossLedStrip::StartFadeLocked(uint32_t to, uint16_t duration_ms) {
 //      （上游 SingleLed 在 OnStateChanged 里采样一次，这里放到帧循环更跟手）
 //   3) RenderFrame() 算像素并刷两条链
 // ---------------------------------------------------------------------------
+void MossLedStrip::SetMasterEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (master_enabled_ == enabled) return;
+    master_enabled_ = enabled;
+    master_blackout_done_ = false;
+    out_valid_ = false;   // 恢复/熄灭后强制下一帧重刷
+    if (!initialized_) return;
+    if (!enabled) {
+        // 立即写一帧全黑，不等 50Hz 定时器，确保用户下令即灭灯
+        std::array<uint32_t, MOSS_LED_MAX_PIXELS> zero{};
+        if (main_strip_ != nullptr) WriteStrip(main_strip_, main_count_, zero, 0);
+        if (sub_strip_ != nullptr) WriteStrip(sub_strip_, sub_count_, zero, 0);
+        master_blackout_done_ = true;
+    }
+    ESP_LOGI(TAG, "LED master switch -> %s", enabled ? "on" : "off");
+}
+
+bool MossLedStrip::IsMasterEnabled() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return master_enabled_;
+}
+
 void MossLedStrip::OnTimer() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!initialized_) {
+        return;
+    }
+
+    // 屏幕+灯光总开关关闭：全灭且不再刷新（天眼红灯覆盖层也不能点亮灯光）
+    if (!master_enabled_) {
+        if (!master_blackout_done_) {
+            std::array<uint32_t, MOSS_LED_MAX_PIXELS> zero{};
+            if (main_strip_ != nullptr) WriteStrip(main_strip_, main_count_, zero, 0);
+            if (sub_strip_ != nullptr) WriteStrip(sub_strip_, sub_count_, zero, 0);
+            out_valid_ = false;
+            master_blackout_done_ = true;
+        }
         return;
     }
 

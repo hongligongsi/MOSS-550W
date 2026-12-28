@@ -118,6 +118,11 @@ public:
     void SetBrightness(uint8_t brightness);
     uint8_t GetBrightness() const;
 
+    // ---- 屏幕 + 灯光总开关（由 DeviceSwitches 调用，持久化在 moss_sw）----
+    // 关闭后立即熄灭两条灯链并停止输出（包括天眼红灯覆盖层）；重新打开后恢复灯效。
+    void SetMasterEnabled(bool enabled);
+    bool IsMasterEnabled() const;
+
     // 分链亮度 0~255：Main 只改主链，Sub 只改副链，Both 同时改两链
     void SetChainBrightness(LedTarget target, uint8_t brightness);
     uint8_t GetChainBrightness(LedTarget target) const;
@@ -189,6 +194,8 @@ struct Effect {
     // ---- 状态（均在 mutex_ 保护下访问）----
     mutable std::mutex mutex_;
     bool  initialized_   = false;
+    bool  master_enabled_ = true;          // 总开关：false = 强制全灭、不刷新
+    bool  master_blackout_done_ = false;   // 已写过一帧全黑，避免重复刷 RMT
     int   last_state_    = -1;             // 最近一次设备状态（int 避免依赖枚举类型名）
     int   red_level_     = 0;              // 天眼红灯等级 0/1/2
     uint8_t brightness_  = 255;            // 用户全局亮度 0~255（默认不衰减）

@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <string>
 #include "config.h"
+#include "motor_logic.h"
 
 class StepperMotor {
 public:
@@ -117,7 +118,13 @@ public:
     }
 
     // 旋转到指定绝对姿态（两轴可同时、不同步数）
+    // 垂直轴相对复位基准点自动 ±90° 软限位；误差不超过对准阈值时该轴跳过，
+    // 两轴均对准且电机空闲时自动断电停止空转。
     bool RotateToAngles(float target_h, float target_v);
+
+    // 对准停转阈值（度，0.05~2.0）：偏差 ≤ 阈值视为已对准，不再驱动电机
+    void SetAlignThresholdDeg(float deg);
+    float GetAlignThresholdDeg() const { return align_threshold_deg_; }
 
     // 旋转到已保存的唤醒姿态（wake_angle_）；已在目标附近返回 false 不动作
     bool RotateToWakeAngle();
@@ -145,6 +152,15 @@ public:
 private:
     // 启动单轴定时器（调用方负责校验空闲与步数）
     bool StartAxisSteps(int axis_idx, int steps, int direction, uint32_t interval_us);
+
+    // 浮点拍数残留：把不足一拍的零头累积到下次移动，避免小角度指令被反复舍掉
+    float step_residual_[2] = {0.0f, 0.0f};
+    float align_threshold_deg_ = motor_logic::kDefaultAlignThresholdDeg;
+    bool coils_energized_ = false;   // 当前绕组是否带电（对准停转时断电防空转）
+    // 空档期保持力矩：一轴停下后短暂保持最后相序带电，防止云台在重力下溜位/丢步；
+    // 超过保持窗口（或两轴都停且到期）再断电，避免绕组长期通电发热。
+    bool hold_active_[2] = {false, false};
+    static constexpr int64_t kHoldAfterStopUs = 600000;   // 600ms 保持窗口
 };
 
 #endif // STEPPER_MOTOR_H

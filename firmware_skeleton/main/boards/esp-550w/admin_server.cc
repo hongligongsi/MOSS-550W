@@ -30,6 +30,10 @@
 #include "mcp_log.h"
 #include "runtime_log.h"     // 运行日志环形缓冲（捕获 esp_log，供后台"日志查看"面板）
 #include "skyeye_stream.h"
+#include "skyeye_presets.h"
+#include "device_switches.h"
+#include "face_follow.h"
+#include "face_follow_logic.h"
 
 #include <lwip/sockets.h>         // getpeername / inet_ntop：读取来源 IP
 
@@ -583,6 +587,8 @@ esp_err_t HandleStatus(httpd_req_t* req) {
     cJSON_AddBoolToObject(motor, "horizontal_busy", StepperMotor::GetInstance().IsAxisBusy(StepperMotor::Axis::Horizontal));
     cJSON_AddBoolToObject(motor, "vertical_busy", StepperMotor::GetInstance().IsAxisBusy(StepperMotor::Axis::Vertical));
     cJSON_AddNumberToObject(motor, "rpm", StepperMotor::GetInstance().GetSpeed());
+    cJSON_AddNumberToObject(motor, "align_threshold_deg",
+                            StepperMotor::GetInstance().GetAlignThresholdDeg());
     cJSON_AddItemToObject(root, "motor", motor);
 
     auto& led_strip = MossLedStrip::GetInstance();
@@ -625,6 +631,37 @@ esp_err_t HandleStatus(httpd_req_t* req) {
     cJSON_AddNumberToObject(root, "skyeye_clients", skyeye.GetClientCount());
     std::string skyeye_url = skyeye.GetAccessUrl() + "stream";
     cJSON_AddStringToObject(root, "skyeye_url", skyeye_url.c_str());
+    // 天眼五档清晰度当前档位与有效采集帧率（无人观看时 effective_fps=0 自动停采）
+    const int sky_preset = skyeye.GetQualityPreset();
+    cJSON_AddNumberToObject(root, "skyeye_preset", sky_preset);
+    cJSON_AddStringToObject(root, "skyeye_preset_key", skyeye_presets::Key(sky_preset));
+    cJSON_AddStringToObject(root, "skyeye_preset_label", skyeye_presets::Label(sky_preset));
+    cJSON_AddNumberToObject(root, "skyeye_effective_fps", skyeye.GetEffectiveFps());
+    cJSON_AddNumberToObject(root, "skyeye_frame_interval_ms", skyeye.GetFrameIntervalMs());
+
+    // ---- display：OLED 方向 / 熄屏 / 总开关状态（官方内测版四档方向 + 屏幕灯光总开关）----
+    {
+        cJSON* disp = cJSON_CreateObject();
+        MossOledDisplay* oled = MossOledDisplay::GetActive();
+        const int orient = oled != nullptr ? oled->GetOrientation() : display_logic::kDefaultOrientation;
+        cJSON_AddBoolToObject(disp, "oled", oled != nullptr);
+        cJSON_AddNumberToObject(disp, "orientation", orient);
+        cJSON_AddStringToObject(disp, "orientation_name", display_logic::OrientationName(orient));
+        cJSON_AddStringToObject(disp, "orientation_label", display_logic::OrientationLabel(orient));
+        cJSON_AddBoolToObject(disp, "portrait", display_logic::IsPortrait(orient));
+        cJSON_AddBoolToObject(disp, "screen_on", oled != nullptr && oled->IsScreenOn());
+        cJSON_AddNumberToObject(disp, "idle_timeout_sec",
+                                oled != nullptr ? oled->GetIdleTimeoutSec() : display_logic::kDefaultIdleSec);
+        cJSON_AddBoolToObject(disp, "master_on", DeviceSwitches::GetInstance().IsEnabled());
+        cJSON_AddItemToObject(root, "display", disp);
+    }
+    cJSON_AddBoolToObject(root, "av_on", DeviceSwitches::GetInstance().IsEnabled());
+
+    // ---- face_follow：人脸跟随服务状态（运行/连接/参数）----
+    {
+        cJSON* ff = cJSON_Parse(FaceFollow::GetInstance().BuildStatusJson().c_str());
+        if (ff != nullptr) cJSON_AddItemToObject(root, "face_follow", ff);
+    }
 
     // ---- version：固件 / 硬件 / SDK 版本 ----
     cJSON* ver = cJSON_CreateObject();
@@ -1014,12 +1051,55 @@ esp_err_t HandleLedRed(httpd_req_t* req) {
 }
 
 // ============================================================================
-// POST /api/motor —— 电机旋转
+// GET /api/motor —— 查询云台状态与对准自动停转阈值
+// ============================================================================
+esp_err_t HandleMotorGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    auto& motor = StepperMotor::GetInstance();
+    float h = 0, v = 0;
+    motor.GetAngles(h, v);
+    cJSON* root = MakeOk("ok");
+    cJSON_AddNumberToObject(root, "horizontal", h);
+    cJSON_AddNumberToObject(root, "vertical", v);
+    cJSON_AddBoolToObject(root, "busy", motor.IsBusy());
+    cJSON_AddNumberToObject(root, "rpm", motor.GetSpeed());
+    cJSON_AddNumberToObject(root, "align_threshold_deg", motor.GetAlignThresholdDeg());
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// POST /api/motor —— 电机旋转 / 设置对准阈值
+// body: { axis, angle, direction, speed } 或 { align_threshold_deg }
 // ============================================================================
 esp_err_t HandleMotor(httpd_req_t* req) {
     if (!RequireAuth(req, true)) return ESP_OK;
     cJSON* body = ReadJsonBody(req);
     if (body == nullptr) return SendError(req, "invalid JSON");
+
+    // 对准自动停转阈值（官方内测版：阈值可调）：0.05°~2.0°
+    cJSON* th_item = cJSON_GetObjectItemCaseSensitive(body, "align_threshold_deg");
+    if (th_item != nullptr) {
+        if (!cJSON_IsNumber(th_item)) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "align_threshold_deg 必须为数字");
+        }
+        float deg = static_cast<float>(th_item->valuedouble);
+        if (deg < motor_logic::kMinAlignThresholdDeg || deg > motor_logic::kMaxAlignThresholdDeg) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "align_threshold_deg 必须在 0.05..2.0 之间");
+        }
+        StepperMotor::GetInstance().SetAlignThresholdDeg(deg);
+        AdminAuth::GetInstance().Log(GetPeerIp(req), "motor/align",
+                                     "deg=" + std::to_string(deg), true);
+        // 只传阈值时不旋转，直接返回当前阈值
+        if (cJSON_GetObjectItemCaseSensitive(body, "angle") == nullptr) {
+            cJSON_Delete(body);
+            cJSON* root = MakeOk("align threshold updated");
+            cJSON_AddNumberToObject(root, "align_threshold_deg",
+                                    StepperMotor::GetInstance().GetAlignThresholdDeg());
+            return SendJson(req, root);
+        }
+    }
 
     const char* axis = GetJsonString(body, "axis", "h");
     int angle = GetJsonInt(body, "angle", 90);
@@ -1060,22 +1140,189 @@ esp_err_t HandleMotorStop(httpd_req_t* req) {
 }
 
 // ============================================================================
-// POST /api/skyeye —— 天眼开关（与 MCP 工具共用同一状态与红灯联动）
+// GET /api/skyeye —— 天眼推流完整状态（含五档清晰度列表与当前档位）
+// ============================================================================
+esp_err_t HandleSkyEyeGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    auto& stream = SkyEyeStreamServer::GetInstance();
+    cJSON* root = cJSON_Parse(stream.BuildStatusJson().c_str());
+    if (root == nullptr) return SendError(req, "skyeye status unavailable");
+    cJSON* presets = cJSON_Parse(skyeye_presets::ListJson().c_str());
+    cJSON_AddItemToObject(root, "presets", presets != nullptr ? presets : cJSON_CreateArray());
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// POST /api/skyeye —— 天眼开关 / 清晰度切换
+// body: { start: true|false } 和/或 { preset: "hd" | 3 }
 // ============================================================================
 esp_err_t HandleSkyEye(httpd_req_t* req) {
     if (!RequireAuth(req, true)) return ESP_OK;
     cJSON* body = ReadJsonBody(req);
     if (body == nullptr) return SendError(req, "invalid JSON");
-    bool start = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "start"));
+    auto& stream = SkyEyeStreamServer::GetInstance();
+    const std::string peer = GetPeerIp(req);
+
+    // 1) 清晰度档位（可单独调用，也可与 start 同时传：先切档再启动）
+    cJSON* p_item = cJSON_GetObjectItemCaseSensitive(body, "preset");
+    const bool has_preset = (p_item != nullptr);
+    if (p_item != nullptr) {
+        int preset_id = -1;
+        bool valid = false;
+        if (cJSON_IsString(p_item) && p_item->valuestring != nullptr) {
+            valid = skyeye_presets::Parse(p_item->valuestring, preset_id);
+        } else if (cJSON_IsNumber(p_item)) {
+            preset_id = p_item->valueint;
+            valid = skyeye_presets::IsValid(preset_id);
+        }
+        if (!valid) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request",
+                                   "preset 必须为 fast/smooth/follow/hd/ultra 或 0..4");
+        }
+        esp_err_t err = stream.SetQualityPreset(preset_id);
+        AdminAuth::GetInstance().Log(peer, "skyeye/quality",
+                                     std::string(skyeye_presets::Key(preset_id)) +
+                                     "#" + std::to_string(preset_id), err == ESP_OK);
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            return SendError(req, "quality preset apply failed");
+        }
+    }
+
+    // 2) 启停（可选）
+    bool has_start = false;
+    bool start = false;
+    cJSON* s_item = cJSON_GetObjectItemCaseSensitive(body, "start");
+    if (cJSON_IsBool(s_item)) {
+        has_start = true;
+        start = cJSON_IsTrue(s_item);
+    } else if (cJSON_IsNumber(s_item)) {
+        has_start = true;
+        start = s_item->valueint != 0;
+    }
     cJSON_Delete(body);
 
-    bool ok = SetSkyEyeRunning(start);
-    AdminAuth::GetInstance().Log(GetPeerIp(req), "skyeye",
-                                 start ? "start" : "stop", ok);
-    if (!ok) {
-        return SendError(req, "skyeye start failed: camera unavailable or port 80 busy");
+    if (!has_preset && !has_start) {
+        return SendStatusError(req, "400 Bad Request", "缺少 start 或 preset");
     }
-    return SendJson(req, MakeOk(start ? "skyeye started" : "skyeye stopped"));
+    bool ok = true;
+    if (has_start) {
+        ok = SetSkyEyeRunning(start);
+        AdminAuth::GetInstance().Log(peer, "skyeye", start ? "start" : "stop", ok);
+        if (!ok) {
+            return SendError(req, start
+                ? "skyeye start failed: camera unavailable or port 80 busy"
+                : "skyeye stop failed: stream clients still connected or service error");
+        }
+    }
+    cJSON* root = cJSON_Parse(stream.BuildStatusJson().c_str());
+    if (root == nullptr) return SendError(req, "skyeye status unavailable");
+    cJSON_AddStringToObject(root, "message",
+        has_start ? (start ? "skyeye started" : "skyeye stopped") : "quality changed");
+    return SendJson(req, root);
+}
+
+// ============================================================================
+// GET / POST /api/face-follow —— 人脸跟随服务状态与参数
+// ----------------------------------------------------------------------------
+// GET 返回 FaceFollow::BuildStatusJson()（running/client_connected/has_face/参数等）
+// POST body 可组合：
+//   { start: true|false }           启动/停止服务
+//   { reset: true }                 恢复默认参数
+//   { kp, ki, kd, deadzone, max_rate_dps, max_step_deg, limit_pan_deg,
+//     limit_tilt_deg, lost_frames, preview_fps, tilt_enabled, mirror } 部分更新
+// ============================================================================
+esp_err_t HandleFaceFollowGet(httpd_req_t* req) {
+    if (!RequireAuth(req, false)) return ESP_OK;
+    cJSON* root = cJSON_Parse(FaceFollow::GetInstance().BuildStatusJson().c_str());
+    if (root == nullptr) return SendError(req, "face follow status unavailable");
+    return SendJson(req, root);
+}
+
+esp_err_t HandleFaceFollowPost(httpd_req_t* req) {
+    if (!RequireAuth(req, true)) return ESP_OK;
+    cJSON* body = ReadJsonBody(req);
+    if (body == nullptr) return SendError(req, "invalid JSON");
+    auto& ff = FaceFollow::GetInstance();
+    const std::string peer = GetPeerIp(req);
+
+    bool ok = true;
+    std::string msg;
+
+    // 1) 参数：reset 或逐字段更新（只覆盖请求里出现的字段）
+    auto p = ff.GetParams();
+    bool params_changed = false;
+    cJSON* reset_item = cJSON_GetObjectItemCaseSensitive(body, "reset");
+    if (cJSON_IsTrue(reset_item) || (cJSON_IsNumber(reset_item) && reset_item->valueint != 0)) {
+        p = face_follow_logic::Defaults();
+        params_changed = true;
+    }
+    auto take_f = [&](const char* key, float& dst) {
+        cJSON* it = cJSON_GetObjectItemCaseSensitive(body, key);
+        if (cJSON_IsNumber(it)) { dst = static_cast<float>(it->valuedouble); params_changed = true; }
+    };
+    take_f("kp", p.kp);
+    take_f("ki", p.ki);
+    take_f("kd", p.kd);
+    take_f("deadzone", p.deadzone);
+    take_f("max_rate_dps", p.max_rate_dps);
+    take_f("max_step_deg", p.max_step_deg);
+    take_f("limit_pan_deg", p.limit_pan_deg);
+    take_f("limit_tilt_deg", p.limit_tilt_deg);
+    cJSON* lf = cJSON_GetObjectItemCaseSensitive(body, "lost_frames");
+    if (cJSON_IsNumber(lf)) { p.lost_frames = lf->valueint; params_changed = true; }
+    cJSON* pf = cJSON_GetObjectItemCaseSensitive(body, "preview_fps");
+    if (cJSON_IsNumber(pf)) { p.preview_fps = pf->valueint; params_changed = true; }
+    cJSON* tilt = cJSON_GetObjectItemCaseSensitive(body, "tilt_enabled");
+    if (cJSON_IsBool(tilt)) { p.tilt_enabled = cJSON_IsTrue(tilt); params_changed = true; }
+    else if (cJSON_IsNumber(tilt)) { p.tilt_enabled = tilt->valueint != 0; params_changed = true; }
+    cJSON* mirror = cJSON_GetObjectItemCaseSensitive(body, "mirror");
+    if (cJSON_IsBool(mirror)) { p.mirror = cJSON_IsTrue(mirror); params_changed = true; }
+    else if (cJSON_IsNumber(mirror)) { p.mirror = mirror->valueint != 0; params_changed = true; }
+    if (params_changed) {
+        ok = ff.SetParams(p);
+        if (ok) msg = "params saved";
+    }
+
+    // 2) 启停
+    bool has_start = false;
+    bool start = false;
+    cJSON* s_item = cJSON_GetObjectItemCaseSensitive(body, "start");
+    if (cJSON_IsBool(s_item)) { has_start = true; start = cJSON_IsTrue(s_item); }
+    else if (cJSON_IsNumber(s_item)) { has_start = true; start = s_item->valueint != 0; }
+    cJSON_Delete(body);
+
+    if (has_start) {
+        if (start) {
+            esp_err_t err = ff.Start(nullptr);
+            if (err != ESP_OK) {
+                AdminAuth::GetInstance().Log(peer, "face_follow", "start failed", false);
+                if (err == ESP_ERR_INVALID_STATE) {
+                    return SendStatusError(req, "409 Conflict",
+                        "camera busy: skyeye / person track / other exclusive action running");
+                }
+                return SendError(req, err == ESP_ERR_INVALID_ARG
+                    ? "camera unavailable" : "face follow start failed");
+            }
+            msg = "started";
+        } else {
+            ff.Stop();
+            msg = "stopped";
+        }
+        ok = true;
+        AdminAuth::GetInstance().Log(peer, "face_follow", start ? "start" : "stop", ok);
+    } else if (params_changed) {
+        AdminAuth::GetInstance().Log(peer, "face_follow", "params", ok);
+    } else {
+        return SendStatusError(req, "400 Bad Request", "缺少 start 或参数字段");
+    }
+    if (!ok) return SendError(req, "face follow param save failed");
+
+    cJSON* root = cJSON_Parse(ff.BuildStatusJson().c_str());
+    if (root == nullptr) return SendError(req, "face follow status unavailable");
+    cJSON_AddStringToObject(root, "message", msg.c_str());
+    return SendJson(req, root);
 }
 
 // ============================================================================
@@ -1119,6 +1366,8 @@ esp_err_t HandleFactoryReset(httpd_req_t* req) {
         "moss_time",   // 时区 / NTP 服务器 / 自动校时
         "moss_mqtt",   // MQTT Broker 与 Discovery 设置
         "moss_disp",   // OLED 显示方向与熄屏
+        "moss_sw",     // 屏幕 + 灯光总开关状态
+        "moss_face",   // 人脸跟随参数（恢复出厂回到默认跟随参数）
     };
     constexpr int kNsCount = sizeof(kResetNamespaces) / sizeof(kResetNamespaces[0]);
 
@@ -1558,24 +1807,33 @@ esp_err_t HandleTimePost(httpd_req_t* req) {
 }
 
 // ============================================================================
-// GET / POST /api/display —— OLED 方向与无操作熄屏时长
+// GET / POST /api/display —— OLED 方向、无操作熄屏时长与屏幕+灯光总开关
 // ----------------------------------------------------------------------------
-// GET 返回：oled（是否初始化成功）/ orientation（0 正常 1 180° 2 左右镜像 3 上下镜像）
-//           orientation_name / idle_timeout_sec（0=常亮）/ screen_on
-// POST 可部分更新：{ orientation?: 0..3, idle_timeout_sec?: 0 或 5..3600 }
+// GET 返回：oled / orientation（0 竖屏 1 横屏 2 竖屏翻转 180° 3 横屏翻转 180°）
+//           orientation_name / orientation_label / portrait / idle_timeout_sec /
+//           screen_on / master_on（总开关）
+// POST 可部分更新：{ orientation?: 0..3, idle_timeout_sec?: 0 或 5..3600,
+//                   master_on?: bool（屏幕 + 全部灯光总开关） }
+// 注意：master_on 不依赖 OLED，同样可单独控制灯光；方向/熄屏在 OLED 不可用时返回 503。
 // ============================================================================
 cJSON* BuildDisplayJson() {
     MossOledDisplay* oled = MossOledDisplay::GetActive();
     cJSON* root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddBoolToObject(root, "oled", oled != nullptr);
+    const int orient = oled != nullptr ? oled->GetOrientation() : display_logic::kDefaultOrientation;
+    cJSON_AddNumberToObject(root, "orientation", orient);
+    cJSON_AddStringToObject(root, "orientation_name", display_logic::OrientationName(orient));
+    cJSON_AddStringToObject(root, "orientation_label", display_logic::OrientationLabel(orient));
+    cJSON_AddBoolToObject(root, "portrait", display_logic::IsPortrait(orient));
     if (oled != nullptr) {
-        const int orient = oled->GetOrientation();
-        cJSON_AddNumberToObject(root, "orientation", orient);
-        cJSON_AddStringToObject(root, "orientation_name", display_logic::OrientationName(orient));
         cJSON_AddNumberToObject(root, "idle_timeout_sec", oled->GetIdleTimeoutSec());
         cJSON_AddBoolToObject(root, "screen_on", oled->IsScreenOn());
+    } else {
+        cJSON_AddNumberToObject(root, "idle_timeout_sec", display_logic::kDefaultIdleSec);
+        cJSON_AddBoolToObject(root, "screen_on", false);
     }
+    cJSON_AddBoolToObject(root, "master_on", DeviceSwitches::GetInstance().IsEnabled());
     return root;
 }
 
@@ -1589,14 +1847,9 @@ esp_err_t HandleDisplayPost(httpd_req_t* req) {
     cJSON* body = ReadJsonBody(req);
     if (body == nullptr) return SendError(req, "invalid JSON");
 
-    MossOledDisplay* oled = MossOledDisplay::GetActive();
-    if (oled == nullptr) {
-        cJSON_Delete(body);
-        return SendStatusError(req, "503 Service Unavailable", "OLED 不可用（初始化失败）");
-    }
-
-    bool has_orient = false, has_idle = false;
+    bool has_orient = false, has_idle = false, has_master = false;
     int orient = 0, idle = 0;
+    bool master = true;
     cJSON* o_item = cJSON_GetObjectItemCaseSensitive(body, "orientation");
     if (o_item != nullptr) {
         if (!cJSON_IsNumber(o_item) || !display_logic::IsValidOrientation(o_item->valueint)) {
@@ -1615,18 +1868,34 @@ esp_err_t HandleDisplayPost(httpd_req_t* req) {
         has_idle = true;
         idle = i_item->valueint;
     }
+    cJSON* m_item = cJSON_GetObjectItemCaseSensitive(body, "master_on");
+    if (m_item != nullptr) {
+        if (!cJSON_IsBool(m_item)) {
+            cJSON_Delete(body);
+            return SendStatusError(req, "400 Bad Request", "master_on 必须为布尔值");
+        }
+        has_master = true;
+        master = cJSON_IsTrue(m_item);
+    }
     cJSON_Delete(body);
-    if (!has_orient && !has_idle) {
-        return SendStatusError(req, "400 Bad Request", "缺少 orientation 或 idle_timeout_sec");
+    if (!has_orient && !has_idle && !has_master) {
+        return SendStatusError(req, "400 Bad Request", "缺少 orientation / idle_timeout_sec / master_on");
     }
 
+    MossOledDisplay* oled = MossOledDisplay::GetActive();
+    if ((has_orient || has_idle) && oled == nullptr) {
+        return SendStatusError(req, "503 Service Unavailable", "OLED 不可用（初始化失败）");
+    }
     if (has_orient) oled->SetOrientation(orient);
     if (has_idle) oled->SetIdleTimeoutSec(idle);
+    if (has_master) DeviceSwitches::GetInstance().SetEnabled(master);
     AdminAuth::GetInstance().Log(GetPeerIp(req), "display",
                                  std::string("orient=") + std::to_string(orient) +
-                                 " idle=" + std::to_string(idle), true);
+                                 " idle=" + std::to_string(idle) +
+                                 (has_master ? (master ? " master_on=1" : " master_on=0") : ""), true);
     cJSON* root = BuildDisplayJson();
-    cJSON_AddStringToObject(root, "message", "屏幕设置已应用");
+    cJSON_AddStringToObject(root, "message", has_master && !has_orient && !has_idle
+        ? "屏幕与灯光总开关已应用" : "屏幕设置已应用");
     return SendJson(req, root);
 }
 
@@ -1762,9 +2031,13 @@ httpd_uri_t kUris[] = {
     { "/api/led",          HTTP_GET,     HandleLedGet,       nullptr },
     { "/api/led",          HTTP_POST,    HandleLed,          nullptr },
     { "/api/led/red",      HTTP_POST,    HandleLedRed,       nullptr },
+    { "/api/motor",        HTTP_GET,     HandleMotorGet,     nullptr },
     { "/api/motor",        HTTP_POST,    HandleMotor,        nullptr },
     { "/api/motor/stop",   HTTP_POST,    HandleMotorStop,    nullptr },
+    { "/api/skyeye",       HTTP_GET,     HandleSkyEyeGet,    nullptr },
     { "/api/skyeye",       HTTP_POST,    HandleSkyEye,       nullptr },
+    { "/api/face-follow",  HTTP_GET,     HandleFaceFollowGet,  nullptr },
+    { "/api/face-follow",  HTTP_POST,    HandleFaceFollowPost, nullptr },
     { "/api/reboot",       HTTP_POST,    HandleReboot,       nullptr },
     { "/api/factory/reset", HTTP_POST,   HandleFactoryReset, nullptr },
     { "/api/security",     HTTP_GET,     HandleSecurityGet,  nullptr },

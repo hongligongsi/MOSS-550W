@@ -2,7 +2,7 @@
 
 本文整理 MOSS 550W 后台的两类可观测性能力：**日志**（发生了什么的历史事件）与 **`/api/status`**（此刻的实时状态快照）。两者互补，配合起来才能完整判断设备健康度。
 
-> 本文字段以 `firmware_skeleton/main/boards/esp-550w/admin_server.cc` 与 `runtime_log.cc` 的当前实现（v3.1.2）为准；[REST API 参考](REST-API) 提供全接口索引。
+> 本文字段以 `firmware_skeleton/main/boards/esp-550w/admin_server.cc` 与 `runtime_log.cc` 的当前实现（v3.2.0）为准；[REST API 参考](REST-API) 提供全接口索引。
 
 ## 1. 访问前提
 
@@ -138,6 +138,11 @@ curl -s http://192.168.31.74:8080/api/status \
 | `skyeye` | bool | 天眼推流是否运行 |
 | `skyeye_clients` | int | 天眼当前连接客户端数 |
 | `skyeye_url` | string | 天眼流地址（含 `/stream`） |
+| `skyeye_preset` / `skyeye_preset_key` / `skyeye_preset_label` | int / string / string | 天眼清晰度档位（0 极速 / 1 流畅 / 2 跟随同档 / 3 高清 / 4 超清）、键名与中文名（v3.2.0） |
+| `skyeye_effective_fps` / `skyeye_frame_interval_ms` | int | 当前有效帧率与帧间隔；无人观看时为 0 / 停采（v3.2.0） |
+| `av_on` | bool | 屏幕 + 灯光总开关状态（NVS `moss_sw/av_on`，v3.2.0） |
+| `display` | object | `oled` / `orientation`（0 竖屏、1 横屏、2 竖屏翻转、3 横屏翻转）/ `orientation_name` / `orientation_label` / `portrait` / `screen_on` / `idle_timeout_sec` / `master_on`（v3.2.0） |
+| `face_follow` | object | 人脸跟随状态：`running` / `client_connected` / `addr` / `port` / `has_face` / `missed_frames` / `params{...}`（v3.2.0） |
 
 ### 3.2 `device_state` 枚举（上游 `device_state.h`）
 
@@ -161,7 +166,7 @@ curl -s http://192.168.31.74:8080/api/status \
 | 对象 | 字段 | 说明 |
 |---|---|---|
 | `battery` | `level` / `mv` / `charging` / `discharging` | 电量百分比、电压 mV、充/放电标志；≤15% 判 critical、16–30% low；3S 锂电 <10.5V 标红、<11.4V 标黄 |
-| `motor` | `horizontal` / `vertical` / `busy` / `horizontal_busy` / `vertical_busy` / `rpm` | 云台双轴角度、忙状态与转速 |
+| `motor` | `horizontal` / `vertical` / `busy` / `horizontal_busy` / `vertical_busy` / `rpm` / `align_threshold_deg` | 云台双轴角度、忙状态、转速与双轴对准停转阈值（v3.2.0） |
 | `led` | `red_breath_level` / `brightness` / `effect` / `overlay` / `color` / `period_ms` | 主灯链状态；`red_breath_level` 1=红灯呼吸、2=红灯常亮 |
 | `led`（副链） | `sub_override` / `sub_effect` / `sub_color` / `sub_period_ms` / `sub_brightness` | `sub_override=false` 时 `sub_effect="mirror"`，跟随主链相位 |
 | `version` | `firmware` / `hardware` / `hardware_detected` / `board_marker` / `idf` / `board` | 固件版本、硬件版本与批次标记、ESP-IDF 版本 |
@@ -177,7 +182,13 @@ curl -s http://192.168.31.74:8080/api/status \
   "motor": {"horizontal": 90, "vertical": 45, "busy": false,
             "horizontal_busy": false, "vertical_busy": false, "rpm": 12},
   "skyeye": false, "skyeye_clients": 0,
-  "version": {"firmware": "3.1.2", "idf": "v6.1.1"},
+  "skyeye_preset": 2, "skyeye_preset_key": "follow", "skyeye_preset_label": "跟随同档",
+  "skyeye_effective_fps": 0, "skyeye_frame_interval_ms": 0, "av_on": true,
+  "display": {"oled": true, "orientation": 1, "orientation_name": "landscape",
+              "orientation_label": "横屏", "portrait": false, "screen_on": true,
+              "idle_timeout_sec": 60, "master_on": true},
+  "face_follow": {"running": false, "client_connected": false, "addr": "moss-follow.local:18180"},
+  "version": {"firmware": "3.2.0", "idf": "v6.1.1"},
   "system": {"chip": "ESP32-S3", "cores": 2, "flash_mb": 16, "psram": true,
              "heap_free_kb": 180, "uptime": "0d 2h 15m 8s", "wifi_rssi": -27}
 }
